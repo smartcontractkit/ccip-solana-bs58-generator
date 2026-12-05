@@ -142,4 +142,32 @@ describe('registerCommands wires all 7 program groups', () => {
       'utils',
     ]);
   });
+
+  // Regression: no module under src/ may statically import `@chainlink/ccip-sdk/all`. Its EVM
+  // barrel ships a `using` declaration Node 22 cannot parse, so a static import would crash the
+  // CLI at startup on Node 22 (the repo's engines floor). Registration is lazy via
+  // registerChainFamilies(); this scans the source tree so it holds on every Node version.
+  it('no source file statically imports the SDK all-chains barrel', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const { join, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    const staticImport = /^\s*import\s*(?:'([^']+)'|"([^"]+)")/gm;
+    const offenders: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.name.endsWith('.ts')) {
+          const text = await readFile(full, 'utf8');
+          for (const match of text.matchAll(staticImport)) {
+            const specifier = match[1] ?? match[2];
+            if (specifier === '@chainlink/ccip-sdk/all') offenders.push(full);
+          }
+        }
+      }
+    };
+    await walk(srcDir);
+    expect(offenders).toEqual([]);
+  });
 });

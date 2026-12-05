@@ -144,9 +144,41 @@ Call `docs --path` once, then grep and read that directory directly.
   See [encoding](docs/concepts/encoding.md).
 - **PDA seeds:** state `["ccip_tokenpool_config", mint]` ·
   chainConfig `["ccip_tokenpool_chainconfig", u64LE(selector), mint]` ·
+  chainConfigV2 (2.0) `["ccip_tokenpool_chainconfig_2_0", u64LE(selector), mint]` ·
+  chainConfigOverride (2.0 FTF) `["chainconfig_override", u64LE(selector), mint, "ftf"]` ·
+  feeVault (2.0) `["fee_vault", mint]` ·
   signer `["ccip_tokenpool_signer", mint]`. See [PDA derivation](docs/concepts/pda-derivation.md).
-- Manual byte (de)serialization must stay in sync with the on-chain Rust program; there is **no
-  IDL-driven coder** for args/accounts. See [why](docs/decisions/manual-encoding.md).
+- **Instruction construction is SDK-first:** swapped commands build instructions through
+  `@chainlink/ccip-sdk`'s `SolanaTokenManager.generateUnsigned*` ops (see `src/sdk/manager.ts`)
+  and fall back to the local manual builders in `src/programs/<prog>/instructions.ts` when the
+  SDK cannot resolve pool state on-chain (pre-deployment encode mode). Reads use the SDK's
+  decoders (`src/sdk/reads.ts`) with the same fallback. The CLI's own transaction pipeline
+  (legacy-message compile, simulation gate, Squads semantics, `--json` envelopes) is unchanged.
+- **Never statically import `@chainlink/ccip-sdk/all`:** the barrel reaches the SDK's EVM code,
+  which ships an ES2026 `using` declaration Node 22 cannot parse (the repo's `engines` floor).
+  Chain-family registration happens lazily via `registerChainFamilies()` (`src/sdk/manager.ts`),
+  called only by the remote-address commands; when it cannot load, they fall back to the local
+  builders via `isChainFamilyUnregistered` (`src/sdk/fallback.ts`). A regression test
+  (`test/cli-bootstrap.test.ts`) scans `src/` for static `/all` imports. The repo's own installs
+  additionally patch the SDK (`patches/@chainlink__ccip-sdk@1.18.0.patch`, applied by `pnpm i`
+  via `pnpm-workspace.yaml`) so the parity tests exercise the real SDK path on Node 22; the
+  patch does not travel with the published tarball, which is why the lazy import matters.
+- **The SDK's loggers must stay routed through pino** (`sdkLogger` in `src/sdk/manager.ts`):
+  the SDK defaults to `console`, whose `debug` writes to stdout and would corrupt `--json`
+  output. `redirectChatterToStderr` also rebinds `console.debug` as a safety net.
+- **CCIP 2.0 commands** (chain config v2, FTF rate-limit overrides, fee withdrawal, pool
+  interface declaration) follow the same SDK-first + local-fallback pattern; their manual
+  encoders live in `src/programs/shared/chain-config-v2.ts` and
+  `src/programs/router/token-admin-registry-v2.ts`, pinned byte-for-byte by the 2.0 parity
+  tests. The 2.0 IDLs are stored in parallel as `src/programs/<prog>/idl-2.0.json` (Anchor
+  spec 0.1.0, snake_case, program v2.1.0) next to the 1.6-era `idl.json`; the registry exposes
+  them as `idlV2`. On Solana, finality + transfer fees + CCVs are one instruction
+  (`init/edit_chain_config_v2`), not the EVM's three separate scripts; there is no
+  AdvancedPoolHooks, PolicyEngine, siloed pools, or lockboxes on Solana.
+- Manual byte (de)serialization must stay in sync with the on-chain Rust program; it remains the
+  fallback for every swapped op and the only path for keepers (Token-2022 embedded metadata,
+  inspect-token, derive-accounts, arbitrary m-of-n multisig). See
+  [why](docs/decisions/manual-encoding.md).
 
 ## Source map
 
@@ -155,8 +187,14 @@ Call `docs --path` once, then grep and read that directory directly.
 | `src/index.ts` | CLI bootstrap, global opts (`--env`, `--rpc-url`, `--execute`, `--keypair`, `--format`), env/RPC resolution |
 | `src/commands/<prog>/index.ts` | flags + per-instruction validation + `--instruction` routing. Directory names are short here (`burnmint/`, `lockrelease/`, `router/`, `spl-token/`, `metaplex/`, `utils/`) while `src/programs/` uses the long names (`burnmint-token-pool/`, `lockrelease-token-pool/`) |
 | `src/commands/shared/*.ts` | handlers shared by both pool programs |
-| `src/programs/<prog>/instructions.ts` | `InstructionBuilder` (instruction data bytes) |
+| `src/sdk/manager.ts` | `@chainlink/ccip-sdk` adapter: `getManager(rpcUrl)` (pino-routed logger), lazy `registerChainFamilies()`, remote-address normalization |
+| `src/sdk/fallback.ts` | `buildWithFallback` / `buildResultWithFallback`: SDK op first, local manual builder when the SDK cannot resolve pool state or the chain-family barrel cannot load |
+| `src/sdk/reads.ts` | SDK IDL decoders for reads (chain-config, chain-config-v2, FTF override), mapped onto the CLI display shape |
+| `src/programs/<prog>/instructions.ts` | `InstructionBuilder` (instruction data bytes) — fallback path for swapped ops, only path for keepers |
 | `src/programs/<prog>/accounts.ts` | `AccountDerivation` (PDAs) + account-meta builders |
+| `src/programs/shared/chain-config-v2.ts` | CCIP 2.0 manual encoders + PDA derivations (chainConfigV2, FTF override, fee vault) — fallback path for the 2.0 pool commands |
+| `src/programs/router/token-admin-registry-v2.ts` | CCIP 2.0 router encoders (set-pool-interface-implementation, upgrade-token-admin-registry) — fallback path |
+| `src/programs/<prog>/idl-2.0.json` | CCIP 2.0 IDLs (Anchor spec 0.1.0, v2.1.0), stored in parallel with the 1.6-era `idl.json`; registry field `idlV2` |
 | `src/core/transaction-builder.ts` | compile legacy message, simulate, bs58/hex encode |
 | `src/utils/*` | anchor, accounts, addresses, alt, constants, token, validation, display, logger, explorer, transaction-executor |
 | `src/types/*` | Zod schemas, `Idl`, `PROGRAM_REGISTRY` |
@@ -168,9 +206,14 @@ Call `docs --path` once, then grep and read that directory directly.
   1. `src/commands/<prog>/<instruction>.ts` — the handler.
   2. `src/commands/<prog>/index.ts` — import and route the handler, add its flags and validation,
      and list it in the `--instruction` description (the catalog is generated from that list).
-  3. `src/programs/<prog>/instructions.ts` — the instruction data bytes.
-  4. `src/programs/<prog>/accounts.ts` — the account metas.
-  5. `src/types/index.ts` — a Zod schema for the args.
+  3. Prefer an SDK op: if `SolanaTokenManager` has a matching `generateUnsigned*` op, call it
+     through `buildWithFallback` (`src/sdk/fallback.ts`) with a local-builder fallback; only add
+     `src/programs/<prog>/instructions.ts` bytes when no SDK op exists (then also add the account
+     metas in `src/programs/<prog>/accounts.ts`).
+  4. `src/types/index.ts` — a Zod schema for the args.
+  5. `test/sdk-parity.test.ts` — when an SDK op replaces a local builder, add a golden parity
+     test asserting byte-identical instructions (see the stubbed-connection recipe at the top of
+     that file).
 - After changing any command or flag, run `pnpm docs:catalog` and commit the regenerated
   `docs/commands/`; `pnpm docs:gate` fails otherwise.
 

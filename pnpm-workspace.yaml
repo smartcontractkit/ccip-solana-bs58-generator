@@ -7,3 +7,15 @@ allowBuilds:
   bigint-buffer: false
   bufferutil: false
   utf-8-validate: false
+# $zod forces every zod resolution (incl. @ton/ton's vulnerable zod ^3.21.4 ->
+# 3.25.76, GHSA-mrhx-c7xc-m3w5) to the root dependency's patched version.
+# ws: GHSA-37g9-w4hg-h9qr (memory-exhaustion DoS via automatic pong responses,
+# high) is patched in 8.23.0 / 7.5.14. ethers@6.17.0 pins ws 8.21.0 exactly and
+# jayson (via @solana/web3.js) sits on the 7.x line, so both ranges are forced
+# to the exact patched versions.
+overrides:
+  zod: $zod
+  'ws@>=8.0.0 <8.23.0': '8.23.1'
+  'ws@>=7.0.0 <7.5.14': '7.5.14'
+patchedDependencies:
+  '@chainlink/ccip-sdk@1.18.0': patches/@chainlink__ccip-sdk@1.18.0.patch

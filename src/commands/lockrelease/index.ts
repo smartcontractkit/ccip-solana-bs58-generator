@@ -18,6 +18,13 @@ import { provideLiquidityCommand } from './provide-liquidity.js';
 import { withdrawLiquidityCommand } from './withdraw-liquidity.js';
 import { setRebalancerCommand } from './set-rebalancer.js';
 import { setCanAcceptLiquidityCommand } from './set-can-accept-liquidity.js';
+import { initChainConfigV2Command } from './init-chain-config-v2.js';
+import { editChainConfigV2Command } from './edit-chain-config-v2.js';
+import { getChainConfigV2Command } from './get-chain-config-v2.js';
+import { initFastFinalityRateLimitCommand } from './init-fast-finality-rate-limit.js';
+import { setFastFinalityRateLimitCommand } from './set-fast-finality-rate-limit.js';
+import { deleteFastFinalityRateLimitCommand } from './delete-fast-finality-rate-limit.js';
+import { withdrawFeeTokensCommand } from './withdraw-fee-tokens.js';
 import { applyExecuteAuthority } from '../../utils/keypair.js';
 
 /**
@@ -29,7 +36,7 @@ export function createLockReleaseCommands(): Command {
     .alias('lr')
     .requiredOption(
       '--instruction <instruction>',
-      'Instruction to execute (initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, set-chain-rate-limit, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, provide-liquidity, withdraw-liquidity, set-rebalancer, set-can-accept-liquidity)'
+      'Instruction to execute (initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, set-chain-rate-limit, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, provide-liquidity, withdraw-liquidity, set-rebalancer, set-can-accept-liquidity, init-chain-config-v2, edit-chain-config-v2, get-chain-config-v2, init-fast-finality-rate-limit, set-fast-finality-rate-limit, delete-fast-finality-rate-limit, withdraw-fee-tokens)'
     )
     .option(
       '--program-id <programId>',
@@ -114,6 +121,79 @@ export function createLockReleaseCommands(): Command {
       'Outbound rate limit refill rate per second (required for set-chain-rate-limit)'
     )
 
+    // CCIP 2.0: init/edit-chain-config-v2 section flags. Each section (finality, fees, CCVs) is
+    // opt-in: pass any of its flags to write it; omit all of them to keep the current value
+    // (edit) or the default (init).
+    .option(
+      '--block-depth <depth>',
+      'CCIP 2.0: lowest block depth allowed for faster-than-finality transfers (1-65535; omit for full finality only)'
+    )
+    .option(
+      '--allow-safe <boolean>',
+      'CCIP 2.0: also allow transfers using the safe head (true/false)'
+    )
+    .option(
+      '--fee-enabled <boolean>',
+      "CCIP 2.0: enable the lane's token transfer fee config (true/false; required when any fee flag is set)"
+    )
+    .option(
+      '--dest-gas-overhead <gas>',
+      'CCIP 2.0: gas charged to execute the token transfer on the destination chain'
+    )
+    .option(
+      '--dest-bytes-overhead <bytes>',
+      'CCIP 2.0: data availability bytes (at least 32 for an enabled fee config)'
+    )
+    .option(
+      '--finality-fee-usd-cents <cents>',
+      'CCIP 2.0: fee for default-finality transfers, multiples of 0.01 USD'
+    )
+    .option(
+      '--fast-finality-fee-usd-cents <cents>',
+      'CCIP 2.0: fee for faster-than-finality transfers, multiples of 0.01 USD'
+    )
+    .option(
+      '--finality-bps-fee <bps>',
+      'CCIP 2.0: basis points deducted from default-finality transfers (0-10000)'
+    )
+    .option(
+      '--fast-finality-bps-fee <bps>',
+      'CCIP 2.0: basis points deducted from faster-than-finality transfers (0-10000)'
+    )
+    .option(
+      '--outbound-ccvs <json>',
+      'CCIP 2.0: JSON array of CCV addresses required for transfers to the remote chain'
+    )
+    .option(
+      '--threshold-outbound-ccvs <json>',
+      'CCIP 2.0: JSON array of extra outbound CCVs required from the threshold amount'
+    )
+    .option(
+      '--inbound-ccvs <json>',
+      'CCIP 2.0: JSON array of CCV addresses required for transfers from the remote chain'
+    )
+    .option(
+      '--threshold-inbound-ccvs <json>',
+      'CCIP 2.0: JSON array of extra inbound CCVs required from the threshold amount'
+    )
+    .option(
+      '--ccv-threshold-amount <amount>',
+      'CCIP 2.0: transfer amount from which the threshold CCVs apply (0 disables them)'
+    )
+    // CCIP 2.0: withdraw-fee-tokens
+    .option(
+      '--fee-token-mint <mint>',
+      "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+    )
+    .option(
+      '--fee-recipient <pubkey>',
+      'CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)'
+    )
+    .option(
+      '--fee-amount <amount>',
+      'CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)'
+    )
+
     // Liquidity operations specific options
     .option(
       '--amount <amount>',
@@ -151,7 +231,7 @@ export function createLockReleaseCommands(): Command {
       }
 
       // Most instructions also require --authority (except read-only operations)
-      const readOnlyInstructions = ['get-state', 'get-chain-config'];
+      const readOnlyInstructions = ['get-state', 'get-chain-config', 'get-chain-config-v2'];
       if (globalOpts.execute && readOnlyInstructions.includes(options.instruction)) {
         console.error('❌ --execute is not supported for read-only instructions');
         process.exit(1);
@@ -163,6 +243,48 @@ export function createLockReleaseCommands(): Command {
           `💡 Read-only operations (${readOnlyInstructions.join(', ')}) do not require --authority`
         );
         process.exit(1);
+      }
+
+      // CCIP 2.0 instruction-specific requirements
+      if (
+        options.instruction === 'init-chain-config-v2' ||
+        options.instruction === 'edit-chain-config-v2' ||
+        options.instruction === 'get-chain-config-v2' ||
+        options.instruction === 'delete-fast-finality-rate-limit'
+      ) {
+        if (!options.remoteChainSelector) {
+          console.error(`❌ ${options.instruction} instruction requires: --remote-chain-selector`);
+          process.exit(1);
+        }
+      } else if (
+        options.instruction === 'init-fast-finality-rate-limit' ||
+        options.instruction === 'set-fast-finality-rate-limit'
+      ) {
+        const requiredFtf = [
+          'remoteChainSelector',
+          'inboundEnabled',
+          'inboundCapacity',
+          'inboundRate',
+          'outboundEnabled',
+          'outboundCapacity',
+          'outboundRate',
+        ];
+        const missing = requiredFtf.filter(opt => !options[opt]);
+        if (missing.length > 0) {
+          console.error(
+            `❌ ${options.instruction} instruction requires: ${missing.map(opt => `--${opt.replace(/([A-Z])/g, '-$1').toLowerCase()}`).join(', ')}`
+          );
+          process.exit(1);
+        }
+      } else if (options.instruction === 'withdraw-fee-tokens') {
+        const requiredWd = ['feeTokenMint', 'feeRecipient'];
+        const missing = requiredWd.filter(opt => !options[opt]);
+        if (missing.length > 0) {
+          console.error(
+            `❌ withdraw-fee-tokens instruction requires: ${missing.map(opt => `--${opt.replace(/([A-Z])/g, '-$1').toLowerCase()}`).join(', ')}`
+          );
+          process.exit(1);
+        }
       }
     })
     .addHelpText(
@@ -257,10 +379,31 @@ Available Instructions:
         setRebalancerCommand(options, command);
       } else if (options.instruction === 'set-can-accept-liquidity') {
         setCanAcceptLiquidityCommand(options, command);
+      } else if (options.instruction === 'init-chain-config-v2') {
+        initChainConfigV2Command(options, command);
+      } else if (options.instruction === 'edit-chain-config-v2') {
+        editChainConfigV2Command(options, command);
+      } else if (options.instruction === 'get-chain-config-v2') {
+        getChainConfigV2Command(options, command);
+      } else if (options.instruction === 'init-fast-finality-rate-limit') {
+        initFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'set-fast-finality-rate-limit') {
+        setFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'delete-fast-finality-rate-limit') {
+        deleteFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'withdraw-fee-tokens') {
+        withdrawFeeTokensCommand(
+          {
+            ...options,
+            recipient: options.feeRecipient,
+            amount: options.feeAmount,
+          },
+          command
+        );
       } else {
         console.error(`❌ Unknown instruction: ${options.instruction}`);
         console.error(
-          'Available instructions: initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, set-chain-rate-limit, provide-liquidity, withdraw-liquidity, set-rebalancer, set-can-accept-liquidity'
+          'Available instructions: initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, get-chain-config-v2, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, set-chain-rate-limit, provide-liquidity, withdraw-liquidity, set-rebalancer, set-can-accept-liquidity, init-chain-config-v2, edit-chain-config-v2, init-fast-finality-rate-limit, set-fast-finality-rate-limit, delete-fast-finality-rate-limit, withdraw-fee-tokens'
         );
         process.exit(1);
       }

@@ -8,6 +8,11 @@ import { getProgramConfig, type ProgramName } from '../../types/program-registry
 import type { CommandContext, GetChainConfigOptions } from '../../types/command.js';
 import { AccountDerivation as BurnmintDerivation } from '../../programs/burnmint-token-pool/accounts.js';
 import { AccountDerivation as LockreleaseDerivation } from '../../programs/lockrelease-token-pool/accounts.js';
+import {
+  decodeChainConfigAccount,
+  type ChainConfigAccount,
+  type RemoteAddress,
+} from '../../sdk/reads.js';
 
 /**
  * Shared get chain config implementation for reading on-chain ChainConfig accounts
@@ -133,8 +138,19 @@ export async function getChainConfig(
       'Local token decimals retrieved from mint'
     );
 
-    // Deserialize account data manually
-    const chainConfig = deserializeChainConfigAccount(accountInfo.data);
+    // Decode through the SDK's IDL coder, which handles both the canonical and the versioned
+    // (CCTP/Lombard) ChainConfig layouts; fall back to the local manual deserializer when the
+    // SDK's coder rejects the data (custom pool layout).
+    let chainConfig: ChainConfigAccount;
+    try {
+      chainConfig = decodeChainConfigAccount(accountInfo.data);
+    } catch (error) {
+      logger.warn(
+        { reason: error instanceof Error ? error.message : String(error) },
+        'SDK chain-config decode unavailable, using local deserializer fallback'
+      );
+      chainConfig = deserializeChainConfigAccount(accountInfo.data);
+    }
 
     cmdLogger.debug(
       {
@@ -198,44 +214,10 @@ export async function getChainConfig(
 }
 
 /**
- * Remote address structure
- */
-interface RemoteAddress {
-  address: string; // Hex-encoded
-  length: number; // Byte length
-}
-
-/**
- * Rate limit token bucket structure
- */
-interface RateLimitTokenBucket {
-  tokens: bigint;
-  lastUpdated: bigint;
-  config: {
-    enabled: boolean;
-    capacity: bigint;
-    rate: bigint;
-  };
-}
-
-/**
- * Chain config account structure
- */
-interface ChainConfigAccount {
-  base: {
-    remote: {
-      poolAddresses: RemoteAddress[];
-      tokenAddress: RemoteAddress;
-      decimals: number;
-    };
-    inboundRateLimit: RateLimitTokenBucket;
-    outboundRateLimit: RateLimitTokenBucket;
-  };
-}
-
-/**
  * Manually deserialize ChainConfig account data
  * Avoids BorshAccountsCoder issues with incomplete IDL types
+ *
+ * Kept as the fallback for accounts the SDK's IDL coder rejects (custom pool layouts).
  *
  * @param data - Raw account data buffer from the blockchain
  * @returns Deserialized chain config account object

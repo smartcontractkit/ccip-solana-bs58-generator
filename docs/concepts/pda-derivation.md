@@ -38,6 +38,10 @@ All derived with `PublicKey.findProgramAddressSync(seeds, programId)` returning
 | --- | --- | --- | --- |
 | Pool **State** | `["ccip_tokenpool_config", mint]` | pool program | `src/programs/burnmint-token-pool/accounts.ts`, `src/programs/lockrelease-token-pool/accounts.ts` |
 | **Chain Config** | `["ccip_tokenpool_chainconfig", u64LE(selector), mint]` | pool program | same files |
+| **Chain Config V2** (CCIP 2.0) | `["ccip_tokenpool_chainconfig_2_0", u64LE(selector), mint]` | pool program | `src/programs/shared/chain-config-v2.ts` |
+| **Chain Config Override** (FTF, CCIP 2.0) | `["chainconfig_override", u64LE(selector), mint, "ftf"]` | pool program | `src/programs/shared/chain-config-v2.ts` |
+| **Fee Vault** (CCIP 2.0) | `["fee_vault", mint]` | pool program | `src/programs/shared/chain-config-v2.ts` |
+| **Event Authority** | `["__event_authority"]` | pool program / router | `src/programs/shared/chain-config-v2.ts`, `src/programs/router/token-admin-registry-v2.ts` |
 | **Pool Signer** | `["ccip_tokenpool_signer", mint]` | pool program | same files |
 | **Global Config** | `["config"]` | pool program | same files |
 | **Program Data** | `[programId]` | `BPFLoaderUpgradeab1e…` | same files |
@@ -111,9 +115,13 @@ Flags: `s` = signer, `w` = writable, `r` = read-only.
 | `ownerProposeAdministrator` / `ownerOverridePendingAdministrator` | 0 Config [r] · 1 TokenAdminRegistry [w] · 2 Mint [r] · 3 Authority [s,w] · 4 SystemProgram [r] |
 | `acceptAdminRoleTokenAdminRegistry` / `transferAdminRoleTokenAdminRegistry` | 0 Config [r] · 1 TokenAdminRegistry [w] · 2 Mint [r] · 3 Authority [s,w] |
 | `setPool` | 0 Config [r] · 1 TokenAdminRegistry [w] · 2 Mint [r] · 3 PoolLookupTable [r] · 4 Authority [s,w] |
+| `setPoolInterfaceImplementation` (CCIP 2.0) | 0 Config [r] · 1 TokenAdminRegistry [w] · 2 Authority [s,w] · 3 EventAuthority [r] · 4 Router [r] |
+| `upgradeTokenAdminRegistry` (CCIP 2.0) | 0 Config [r] · 1 TokenAdminRegistry [w] · 2 Mint [r] · 3 Authority [s,w] · 4 SystemProgram [r] |
 
 Router note: the `config` and `token_admin_registry` PDAs are auto-derived — users never pass
-them. Instruction semantics live in [router](../programs/router.md).
+them. `upgrade_token_admin_registry` keeps the discriminator of its earlier name
+(`upgrade_token_admin_registry_from_v1`), which the local fallback encodes under. Instruction
+semantics live in [router](../programs/router.md).
 
 ## Hex / address helpers (`src/utils/addresses.ts`)
 

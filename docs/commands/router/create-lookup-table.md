@@ -27,6 +27,7 @@ cct-solana-tx r --instruction create-lookup-table --env devnet [flags]
 | `--fee-quoter-program-id` | pubkey | yes | Fee Quoter program ID (required for create-lookup-table, optional for append-to-lookup-table) |
 | `--pool-program-id` | pubkey | yes | Pool program ID (required for create-lookup-table, optional for append-to-lookup-table) |
 | `--additional-addresses` | json | optional | JSON array of Base58 pubkeys to append (optional for create-lookup-table and append-to-lookup-table) |
+| `--account-resolution` | type | optional | CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version) |
 
 ## Source
 

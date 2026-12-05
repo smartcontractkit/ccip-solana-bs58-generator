@@ -33,6 +33,23 @@ cct-solana-tx bm --instruction set-chain-rate-limit --env devnet [flags]
 | `--outbound-enabled` | enabled | yes | Enable outbound rate limiting (true/false, ONLY for set-chain-rate-limit) |
 | `--outbound-capacity` | capacity | yes | Outbound rate limit capacity in smallest token units (ONLY for set-chain-rate-limit) |
 | `--outbound-rate` | rate | yes | Outbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit) |
+| `--block-depth` | depth | optional | CCIP 2.0: lowest block depth allowed for faster-than-finality transfers (1-65535; omit for full finality only) |
+| `--allow-safe` | boolean | optional | CCIP 2.0: also allow transfers using the safe head (true/false) |
+| `--fee-enabled` | boolean | optional | CCIP 2.0: enable the lane's token transfer fee config (true/false; required when any fee flag is set) |
+| `--dest-gas-overhead` | gas | optional | CCIP 2.0: gas charged to execute the token transfer on the destination chain |
+| `--dest-bytes-overhead` | bytes | optional | CCIP 2.0: data availability bytes (at least 32 for an enabled fee config) |
+| `--finality-fee-usd-cents` | cents | optional | CCIP 2.0: fee for default-finality transfers, multiples of 0.01 USD |
+| `--fast-finality-fee-usd-cents` | cents | optional | CCIP 2.0: fee for faster-than-finality transfers, multiples of 0.01 USD |
+| `--finality-bps-fee` | bps | optional | CCIP 2.0: basis points deducted from default-finality transfers (0-10000) |
+| `--fast-finality-bps-fee` | bps | optional | CCIP 2.0: basis points deducted from faster-than-finality transfers (0-10000) |
+| `--outbound-ccvs` | json | optional | CCIP 2.0: JSON array of CCV addresses required for transfers to the remote chain |
+| `--threshold-outbound-ccvs` | json | optional | CCIP 2.0: JSON array of extra outbound CCVs required from the threshold amount |
+| `--inbound-ccvs` | json | optional | CCIP 2.0: JSON array of CCV addresses required for transfers from the remote chain |
+| `--threshold-inbound-ccvs` | json | optional | CCIP 2.0: JSON array of extra inbound CCVs required from the threshold amount |
+| `--ccv-threshold-amount` | amount | optional | CCIP 2.0: transfer amount from which the threshold CCVs apply (0 disables them) |
+| `--fee-token-mint` | mint | optional | CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint) |
+| `--recipient` | pubkey | optional | CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens) |
+| `--amount` | amount | optional | CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens) |
 
 ## Source
 

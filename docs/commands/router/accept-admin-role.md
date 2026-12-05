@@ -24,6 +24,7 @@ cct-solana-tx r --instruction accept-admin-role --env devnet [flags]
 | `--program-id` | programId | optional | Router program ID (required for most instructions) |
 | `--mint` | mint | yes | Token mint address (required for registry instructions, optional for append-to-lookup-table) |
 | `--authority` | authority | yes | Authority public key (required for all instructions) |
+| `--account-resolution` | type | optional | CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version) |
 
 ## Failure modes
 

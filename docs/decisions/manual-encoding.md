@@ -9,6 +9,14 @@ Instruction data is written byte by byte in `src/programs/<prog>/instructions.ts
 derived by hand in `src/programs/<prog>/accounts.ts`. Anchor's IDL-driven coder is not used, even
 though `src/programs/*/idl.json` exists.
 
+> **Status update:** instruction construction is now SDK-first. Swapped commands build through
+> `@chainlink/ccip-sdk`'s `SolanaTokenManager.generateUnsigned*` ops, which use the SDK's own
+> hand-maintained, type-merged IDLs (solving the self-containment problem below on the SDK side).
+> The hand-written builders in `src/programs/<prog>/instructions.ts` remain as the fallback when
+> the SDK cannot resolve pool state on-chain, and as the only path for ops the SDK does not cover
+> (Token-2022 embedded metadata, arbitrary m-of-n multisig, and the rest of the keepers). The
+> analysis below records why the CLI's *own* builders are hand-written and why they stay.
+
 ## The IDLs cannot drive a coder
 
 The Solana CCIP programs are built with **anchor-lang 0.29**

@@ -7,6 +7,11 @@ import { setPoolCommand } from './set-pool.js';
 import { createLookupTableCommand } from './create-lookup-table.js';
 import { appendToLookupTableCommand } from './append-to-lookup-table.js';
 import { inspectTokenCommand } from './inspect-token.js';
+import {
+  setPoolInterfaceImplementationCommand,
+  upgradeTokenAdminRegistryCommand,
+} from './token-admin-registry-v2.js';
+import { getTokenAdminRegistryCommand } from './get-token-admin-registry.js';
 import { applyExecuteAuthority } from '../../utils/keypair.js';
 
 /**
@@ -18,7 +23,7 @@ export function createRouterCommands(): Command {
     .alias('r')
     .requiredOption(
       '--instruction <instruction>',
-      'Instruction to execute (owner-propose-administrator, owner-override-pending-administrator, accept-admin-role, transfer-admin-role, set-pool, create-lookup-table, append-to-lookup-table, inspect-token)'
+      'Instruction to execute (owner-propose-administrator, owner-override-pending-administrator, accept-admin-role, transfer-admin-role, set-pool, set-pool-interface-implementation, upgrade-token-admin-registry, get-token-admin-registry, create-lookup-table, append-to-lookup-table, inspect-token)'
     )
     .option('--program-id <programId>', 'Router program ID (required for most instructions)')
     .option(
@@ -53,6 +58,15 @@ export function createRouterCommands(): Command {
       '--writable-indexes <json>',
       "JSON array of ALT indexes that must be writable, e.g. '[3,4,7]' (required for set-pool). The program converts them to a bitmap on chain"
     )
+    // CCIP 2.0: set-pool-interface-implementation
+    .option(
+      '--interface-version <version>',
+      "CCIP 2.0: pool interface the token's pool implements — 1 (CCIP 1.6-compatible) or 2 (CCIP 2.0) (required for set-pool-interface-implementation)"
+    )
+    .option(
+      '--account-resolution <type>',
+      "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
+    )
     .hook('preAction', thisCommand => {
       const globalOpts = thisCommand.parent?.opts() || {};
       if (!globalOpts.resolvedRpcUrl) {
@@ -65,15 +79,22 @@ export function createRouterCommands(): Command {
       const instr = options.instruction as string;
 
       // Read-only auditor: no --authority, --execute not supported
-      if (instr === 'inspect-token') {
+      if (instr === 'inspect-token' || instr === 'get-token-admin-registry') {
         if (globalOpts.execute) {
           console.error('❌ --execute is not supported for read-only instructions');
           process.exit(1);
         }
-        if (!options.programId || !options.mint || !options.poolProgramId) {
-          console.error(
-            '❌ inspect-token requires: --program-id (router), --mint, --pool-program-id'
-          );
+        if (instr === 'inspect-token') {
+          if (!options.programId || !options.mint || !options.poolProgramId) {
+            console.error(
+              '❌ inspect-token requires: --program-id (router), --mint, --pool-program-id'
+            );
+            process.exit(1);
+          }
+          return;
+        }
+        if (!options.programId || !options.mint) {
+          console.error('❌ get-token-admin-registry requires: --program-id (router) and --mint');
           process.exit(1);
         }
         return;
@@ -116,6 +137,18 @@ export function createRouterCommands(): Command {
           );
           process.exit(1);
         }
+      } else if (instr === 'set-pool-interface-implementation') {
+        if (!options.mint || !options.interfaceVersion) {
+          console.error(
+            '❌ set-pool-interface-implementation requires: --mint and --interface-version (1 or 2)'
+          );
+          process.exit(1);
+        }
+      } else if (instr === 'upgrade-token-admin-registry') {
+        if (!options.mint) {
+          console.error('❌ upgrade-token-admin-registry requires: --mint');
+          process.exit(1);
+        }
       } else if (instr === 'create-lookup-table') {
         if (!options.mint || !options.poolProgramId || !options.feeQuoterProgramId) {
           console.error(
@@ -151,6 +184,12 @@ export function createRouterCommands(): Command {
         transferAdminRoleCommand(options, command);
       } else if (i === 'set-pool') {
         setPoolCommand(options, command);
+      } else if (i === 'set-pool-interface-implementation') {
+        setPoolInterfaceImplementationCommand(options, command);
+      } else if (i === 'upgrade-token-admin-registry') {
+        upgradeTokenAdminRegistryCommand(options, command);
+      } else if (i === 'get-token-admin-registry') {
+        getTokenAdminRegistryCommand(options, command);
       } else if (i === 'create-lookup-table') {
         createLookupTableCommand(options, command);
       } else if (i === 'append-to-lookup-table') {
