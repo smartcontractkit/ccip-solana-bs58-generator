@@ -23,6 +23,13 @@ Machine-readable: [`catalog.json`](catalog.json). Global flags and invocation sh
 - [`delete-chain-config`](burnmint-token-pool/delete-chain-config.md) (writes, --execute) - Close the chain config account for one remote chain, refunding its rent to the authority.
 - [`configure-allow-list`](burnmint-token-pool/configure-allow-list.md) (writes, --execute) - Enable or disable the allow list and add sender addresses to it.
 - [`remove-from-allow-list`](burnmint-token-pool/remove-from-allow-list.md) (writes, --execute) - Remove sender addresses from the allow list.
+- [`init-chain-config-v2`](burnmint-token-pool/init-chain-config-v2.md) (writes, --execute) - Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account.
+- [`edit-chain-config-v2`](burnmint-token-pool/edit-chain-config-v2.md) (writes, --execute) - Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists.
+- [`get-chain-config-v2`](burnmint-token-pool/get-chain-config-v2.md) (read-only) - Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists.
+- [`init-fast-finality-rate-limit`](burnmint-token-pool/init-fast-finality-rate-limit.md) (writes, --execute) - Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA.
+- [`set-fast-finality-rate-limit`](burnmint-token-pool/set-fast-finality-rate-limit.md) (writes, --execute) - Update a lane's existing FTF rate-limit buckets.
+- [`delete-fast-finality-rate-limit`](burnmint-token-pool/delete-fast-finality-rate-limit.md) (writes, --execute) - Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority.
+- [`withdraw-fee-tokens`](burnmint-token-pool/withdraw-fee-tokens.md) (writes, --execute) - Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing.
 
 ## lockrelease-token-pool (`lr`)
 
@@ -44,6 +51,13 @@ Machine-readable: [`catalog.json`](catalog.json). Global flags and invocation sh
 - [`withdraw-liquidity`](lockrelease-token-pool/withdraw-liquidity.md) (writes, --execute) - Withdraw tokens from the pool's token account back to the rebalancer.
 - [`set-rebalancer`](lockrelease-token-pool/set-rebalancer.md) (writes, --execute) - Set the account allowed to provide and withdraw pool liquidity.
 - [`set-can-accept-liquidity`](lockrelease-token-pool/set-can-accept-liquidity.md) (writes, --execute) - Enable or disable liquidity operations on the pool.
+- [`init-chain-config-v2`](lockrelease-token-pool/init-chain-config-v2.md) (writes, --execute) - Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account.
+- [`edit-chain-config-v2`](lockrelease-token-pool/edit-chain-config-v2.md) (writes, --execute) - Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists.
+- [`get-chain-config-v2`](lockrelease-token-pool/get-chain-config-v2.md) (read-only) - Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists.
+- [`init-fast-finality-rate-limit`](lockrelease-token-pool/init-fast-finality-rate-limit.md) (writes, --execute) - Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA.
+- [`set-fast-finality-rate-limit`](lockrelease-token-pool/set-fast-finality-rate-limit.md) (writes, --execute) - Update a lane's existing FTF rate-limit buckets.
+- [`delete-fast-finality-rate-limit`](lockrelease-token-pool/delete-fast-finality-rate-limit.md) (writes, --execute) - Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority.
+- [`withdraw-fee-tokens`](lockrelease-token-pool/withdraw-fee-tokens.md) (writes, --execute) - Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing.
 
 ## metaplex (`mpl`)
 
@@ -56,6 +70,9 @@ Machine-readable: [`catalog.json`](catalog.json). Global flags and invocation sh
 - [`accept-admin-role`](router/accept-admin-role.md) (writes, --execute) - Accept a pending administrator nomination for the token, completing registration.
 - [`transfer-admin-role`](router/transfer-admin-role.md) (writes, --execute) - Nominate a new administrator for an already-owned registry entry.
 - [`set-pool`](router/set-pool.md) (writes, --execute) - Point the token's registry entry at its pool by registering the address lookup table, activating the token for cross-chain transfers.
+- [`set-pool-interface-implementation`](router/set-pool-interface-implementation.md) (writes, --execute) - Record in the token's TokenAdminRegistry which pool interface its pool implements: 1 (CCIP 1.6-compatible) or 2 (CCIP 2.0).
+- [`upgrade-token-admin-registry`](router/upgrade-token-admin-registry.md) (writes, --execute) - Migrate a token's TokenAdminRegistry account to the Router's latest layout, keeping its administrator, pool, and account resolution.
+- [`get-token-admin-registry`](router/get-token-admin-registry.md) (read-only) - Read a token's TokenAdminRegistry: administrator, pending administrator, pool lookup table and writable indexes, and the CCIP 2.0 fields (pool interface version, account resolution).
 - [`create-lookup-table`](router/create-lookup-table.md) (writes, --execute) - Create the address lookup table for a token and populate it with the canonical CCIP accounts.
 - [`append-to-lookup-table`](router/append-to-lookup-table.md) (writes, --execute) - Append further addresses to an existing lookup table, for example the SPL multisig used as mint authority.
 - [`inspect-token`](router/inspect-token.md) (read-only) - Read-only audit of one token: the mint (authority, freeze authority, SPL multisig members, Token-2022 extensions), the pool state and its token account, the pool program global config, the CCIP token admin registry, and the address lookup table.

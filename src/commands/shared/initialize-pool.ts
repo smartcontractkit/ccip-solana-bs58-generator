@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, InitializePoolOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
@@ -53,27 +55,37 @@ export async function initializePool(
 
     console.log('🔄 Generating initialize (pool) transaction...');
 
-    // Create the appropriate instruction builder based on program type
-    let ix;
-    if (programType === 'burnmint-token-pool') {
-      const builder = new BurnmintInstructionBuilder(programId, programConfig.idl);
-      ix = await builder.initialize(mint, authority);
-    } else if (programType === 'lockrelease-token-pool') {
-      const builder = new LockreleaseInstructionBuilder(programId, programConfig.idl);
-      ix = await builder.initialize(mint, authority);
-    } else {
-      throw new Error(`Unsupported program type: ${programType}`);
-    }
+    // Build through the SDK's deployTokenPool (plain initialize: no allowlist, no ATA, no
+    // multisig), falling back to the local manual builder when the SDK cannot resolve the
+    // program (parity-tested to produce the same instruction).
+    const manager = await getManager(rpc);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedDeployTokenPool({
+          payer: authority.toBase58(),
+          authority: authority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          poolType: programType === 'burnmint-token-pool' ? 'burn-mint' : 'lock-release',
+          poolProgramAddress: programId.toBase58(),
+        }),
+      async () => {
+        const builder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(programId, programConfig.idl!)
+            : new LockreleaseInstructionBuilder(programId, programConfig.idl!);
+        return [await builder.initialize(mint, authority)];
+      }
+    );
 
     console.log('🔄 Building and simulating transaction...');
     await finalizeTransaction({
       txBuilder,
-      instructions: [ix],
+      instructions,
       payer: authority,
       instructionName: `${programType}.initialize`,
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     cmdLogger.error({ error: message }, 'initializePool failed');

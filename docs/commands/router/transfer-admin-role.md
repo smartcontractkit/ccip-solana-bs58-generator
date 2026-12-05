@@ -25,6 +25,7 @@ cct-solana-tx r --instruction transfer-admin-role --env devnet [flags]
 | `--mint` | mint | yes | Token mint address (required for registry instructions, optional for append-to-lookup-table) |
 | `--authority` | authority | yes | Authority public key (required for all instructions) |
 | `--new-admin` | pubkey | yes | New admin (required for transfer-admin-role) |
+| `--account-resolution` | type | optional | CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version) |
 
 ## Source
 

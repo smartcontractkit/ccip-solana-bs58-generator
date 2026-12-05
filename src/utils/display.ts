@@ -129,7 +129,13 @@ export class TransactionDisplay {
    */
   private static displayNotes(transaction: GeneratedTransaction): void {
     logger.info('🔍 Important Notes:');
-    logger.info('   • Transaction was simulated and validated before generation');
+    if (transaction.metadata.simulationSuccess === false) {
+      logger.info(
+        '   • Simulation FAILED — the encoded output is for debugging only, not for Squads'
+      );
+    } else {
+      logger.info('   • Transaction was simulated and validated before generation');
+    }
     logger.info('   • All public keys and accounts have been verified');
     logger.info('   • Always double-check the transaction details in your multisig');
 

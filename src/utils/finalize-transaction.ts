@@ -10,9 +10,26 @@ import { getTransactionExplorerUrl, resolveClusterByGenesisHash } from './explor
 import { emitJson, transactionEnvelope } from './json-output.js';
 import type { SolanaEnvironment } from './constants.js';
 import { DEFAULT_TRANSACTION_OUTPUT_FORMAT, resolveTransactionOutputFormat } from './constants.js';
+import { logger } from './logger.js';
 
 function getGlobalOptions(command: CommandContext) {
   return command.parent?.parent?.opts() || command.parent?.opts() || {};
+}
+
+/**
+ * Closing status line for the run, printed once here instead of per-command. Derived from the
+ * simulation result rather than from the fact that the CLI finished: in encode mode a failed
+ * simulation must never be summarized as a success. Goes through the logger (stderr) so a
+ * `--json` run keeps stdout a single JSON document.
+ */
+function logSimulationStatus(tx: GeneratedTransaction): void {
+  if (tx.metadata.simulationSuccess === false) {
+    logger.warn(
+      '⚠️ Transaction simulation failed — do not import this transaction into Squads; the encoded output is for debugging only'
+    );
+  } else {
+    logger.info('✅ Transaction simulation completed');
+  }
 }
 
 /**
@@ -50,6 +67,7 @@ export async function finalizeTransaction(opts: {
       );
     } else {
       TransactionDisplay.displayResults(tx, instructionName, outputFormat);
+      logSimulationStatus(tx);
     }
     return tx;
   }
@@ -125,6 +143,7 @@ export async function finalizeTransaction(opts: {
     );
   } else {
     TransactionDisplay.displayExecutionResults(signature, instructionName, env);
+    logSimulationStatus(tx);
   }
   return tx;
 }

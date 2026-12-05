@@ -5,16 +5,14 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig } from '../../types/program-registry.js';
 import type { CommandContext, ProvideLiquidityOptions } from '../../types/command.js';
 import { InstructionBuilder } from '../../programs/lockrelease-token-pool/instructions.js';
 import { detectTokenProgramId } from '../../utils/token.js';
 import { type TransactionInstruction } from '@solana/web3.js';
-import {
-  createApproveInstruction,
-  getAccount,
-  getAssociatedTokenAddressSync,
-} from '@solana/spl-token';
+import { getAccount, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { AccountDerivation } from '../../programs/lockrelease-token-pool/accounts.js';
 
 /**
@@ -117,14 +115,30 @@ export async function provideLiquidityCommand(
     console.log(`   Rebalancer Token Account (ATA): ${userTokenAccount.toString()}`);
     console.log(`   Token Program: ${tokenProgram.toString()}`);
 
-    // Build the instruction
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.provideLiquidity(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.amount,
-      tokenProgram,
-      userTokenAccount
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction). The SDK also
+    // validates the rebalancer role, delegation, and balance up front.
+    const manager = await getManager(rpcUrl);
+    const sdkInstructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedProvideLiquidity({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          amount: validatedArgs.amount,
+          includeApproval: validatedArgs.autoApprove === true,
+        }),
+      async () => [
+        await instructionBuilder.provideLiquidity(
+          validatedArgs.mint,
+          validatedArgs.authority,
+          validatedArgs.amount,
+          tokenProgram,
+          userTokenAccount
+        ),
+      ]
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -140,20 +154,9 @@ export async function provideLiquidityCommand(
     const instructions: TransactionInstruction[] = [];
 
     if (validatedArgs.autoApprove) {
-      // Approve and provide in one transaction, so nothing can spend or replace the delegation in
-      // between.
-      console.log('🔑 --auto-approve: prepending an Approve for the pool signer PDA');
-      instructions.push(
-        createApproveInstruction(
-          userTokenAccount,
-          poolSigner,
-          validatedArgs.authority,
-          validatedArgs.amount,
-          [],
-          tokenProgram
-        )
-      );
-    } else {
+      // The SDK already prepended the Approve (includeApproval); nothing to add here.
+      console.log('🔑 --auto-approve: Approve for the pool signer PDA included by the SDK');
+    } else if (sdkInstructions.length === 1) {
       // Read the delegation the transfer will rely on and report it here; the CPI's 0x4 names
       // neither the delegate nor the amount.
       const account = await getAccount(connection, userTokenAccount, undefined, tokenProgram);
@@ -173,7 +176,7 @@ export async function provideLiquidityCommand(
         process.exit(1);
       }
     }
-    instructions.push(instruction);
+    instructions.push(...sdkInstructions);
 
     // Build the complete transaction
     console.log('🔄 Building and simulating transaction...');
@@ -184,7 +187,6 @@ export async function provideLiquidityCommand(
       instructionName: 'provideLiquidity',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
 
     cmdLogger.info(
       {

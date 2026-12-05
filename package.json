@@ -1,6 +1,6 @@
 {
   "name": "@chainlink/ccip-solana-bs58-generator",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "packageManager": "pnpm@11.2.2",
   "description": "CLI tool for generating BS58 transaction data from Solana burnmint_token_pool IDL",
@@ -53,6 +53,7 @@
     "pnpm": ">=8.0.0"
   },
   "dependencies": {
+    "@chainlink/ccip-sdk": "1.18.0",
     "@coral-xyz/anchor": "^0.31.1",
     "@metaplex-foundation/mpl-token-metadata": "^3.4.0",
     "@metaplex-foundation/mpl-toolbox": "^0.10.0",
@@ -61,12 +62,12 @@
     "@metaplex-foundation/umi-web3js-adapters": "^1.2.0",
     "@solana/spl-token": "^0.4.13",
     "@solana/spl-token-metadata": "^0.1.6",
-    "@solana/web3.js": "^1.98.4",
+    "@solana/web3.js": "^1.99.0",
     "bs58": "^6.0.0",
     "commander": "^14.0.0",
     "pino": "^9.8.0",
     "pino-pretty": "^13.1.1",
-    "zod": "^4.0.17"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",

@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager, registerChainFamilies, toRemoteSdkAddress } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, EditChainRemoteConfigOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
@@ -93,24 +95,6 @@ export async function editChainRemoteConfig(
 
     const transactionBuilder = new TransactionBuilder(transactionOptions);
 
-    // Create the appropriate instruction builder based on program type
-    let instructionBuilder: BurnmintInstructionBuilder | LockreleaseInstructionBuilder;
-
-    if (programType === 'burnmint-token-pool') {
-      instructionBuilder = new BurnmintInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else if (programType === 'lockrelease-token-pool') {
-      instructionBuilder = new LockreleaseInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else {
-      console.error(`❌ Unsupported program type: ${programType}`);
-      process.exit(1);
-    }
-
     // Show what we're about to do
     console.log('🔄 Generating editChainRemoteConfig transaction...');
     console.log(`   RPC URL: ${rpcUrl}`);
@@ -122,15 +106,39 @@ export async function editChainRemoteConfig(
     console.log(`   Token Address: ${validatedArgs.tokenAddress}`);
     console.log(`   Decimals: ${validatedArgs.decimals}`);
 
-    // Build the instruction using Anchor (async now!)
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.editChainRemoteConfig(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.remoteChainSelector,
-      validatedArgs.poolAddresses,
-      validatedArgs.tokenAddress,
-      validatedArgs.decimals
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    await registerChainFamilies(); // parseRemoteAddress needs the remote family registered
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedEditChainRemoteConfig({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          remoteChainSelector: validatedArgs.remoteChainSelector,
+          remoteTokenAddress: toRemoteSdkAddress(validatedArgs.tokenAddress),
+          remotePoolAddresses: validatedArgs.poolAddresses.map(toRemoteSdkAddress),
+          remoteTokenDecimals: validatedArgs.decimals,
+        }),
+      async () => {
+        const instructionBuilder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(validatedArgs.programId, programConfig.idl!)
+            : new LockreleaseInstructionBuilder(validatedArgs.programId, programConfig.idl!);
+        return [
+          await instructionBuilder.editChainRemoteConfig(
+            validatedArgs.mint,
+            validatedArgs.authority,
+            validatedArgs.remoteChainSelector,
+            validatedArgs.poolAddresses,
+            validatedArgs.tokenAddress,
+            validatedArgs.decimals
+          ),
+        ];
+      }
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -138,12 +146,11 @@ export async function editChainRemoteConfig(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'editChainRemoteConfig',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
 
     cmdLogger.info(
       {

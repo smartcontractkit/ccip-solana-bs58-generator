@@ -1,12 +1,14 @@
 import { Command } from 'commander';
 import { createConnection } from './../../utils/connection.js';
-import { PublicKey, TransactionInstruction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { getAccount } from '@solana/spl-token';
 import { detectTokenProgramId, findAssociatedTokenAddress } from '../../utils/token.js';
 import { SplMintArgsSchema } from '../../types/index.js';
 import { validateArgs } from '../../utils/validation.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { logger } from '../../utils/logger.js';
 import { InstructionBuilder as SplInstructionBuilder } from '../../programs/spl-token/instructions.js';
 
@@ -70,10 +72,26 @@ export async function mintCommand(options: Record<string, string>, command: Comm
       mintAuthority = authority;
     }
 
-    const splIxBuilder = new SplInstructionBuilder(tokenProgramId);
-    const ixs: TransactionInstruction[] = [
-      splIxBuilder.mintTo(mint, recipientAta, mintAuthority, amount, additionalSigners),
-    ];
+    // Build through the SDK's mintTokens, falling back to the local builder when the recipient
+    // ATA cannot be read on-chain — the CLI deliberately allows encoding a mint whose recipient
+    // account appears later (Squads execution), where the SDK refuses.
+    const manager = await getManager(rpcUrl);
+    const ixs = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedMintTokens({
+          payer: authority.toBase58(),
+          authority: mintAuthority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          recipient: recipient.toBase58(),
+          amount,
+          multisigSigners: additionalSigners.map(s => s.toBase58()),
+        }),
+      async () => {
+        const splIxBuilder = new SplInstructionBuilder(tokenProgramId);
+        return [splIxBuilder.mintTo(mint, recipientAta, mintAuthority, amount, additionalSigners)];
+      }
+    );
 
     const tb = new TransactionBuilder({ rpcUrl });
     logger.info('🔄 Building and simulating transaction...');
@@ -84,7 +102,6 @@ export async function mintCommand(options: Record<string, string>, command: Comm
       instructionName: 'spl.mint',
       command,
     });
-    logger.info('✅ Transaction simulation completed');
   } catch (error) {
     logger.error('❌ Failed to mint tokens');
     logger.error(`Error: ${error instanceof Error ? error.message : String(error)}`);

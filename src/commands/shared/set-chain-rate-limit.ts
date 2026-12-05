@@ -4,10 +4,23 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, SetChainRateLimitOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
 import { InstructionBuilder as LockreleaseInstructionBuilder } from '../../programs/lockrelease-token-pool/instructions.js';
+
+/** Map the CLI's flat rate-limit flags onto the SDK's discriminated-union RateLimitConfig. */
+function toRateLimitConfig(
+  enabled: boolean,
+  capacity: bigint,
+  rate: bigint
+):
+  | { enabled: true; capacity: bigint; rate: bigint }
+  | { enabled: false; capacity?: bigint; rate?: bigint } {
+  return enabled ? { enabled: true, capacity, rate } : { enabled: false };
+}
 
 /**
  * Shared set chain rate limit implementation
@@ -79,8 +92,8 @@ export async function setChainRateLimit(
     // Since we verified rpcUrl exists in preAction hook, we can safely use it
     const rpcUrl = validatedArgs.rpcUrl || globalOptions.resolvedRpcUrl!;
 
-    // Load IDL and validate instruction exists
-    cmdLogger.debug('Loading IDL and validating instruction');
+    // Load IDL for the fallback path
+    cmdLogger.debug('Loading IDL for fallback path');
     const programConfig = getProgramConfig(programType);
     if (!programConfig?.idl) {
       const errorMessage = `${programConfig.displayName} IDL not available`;
@@ -96,24 +109,6 @@ export async function setChainRateLimit(
 
     const transactionBuilder = new TransactionBuilder(transactionOptions);
 
-    // Create the appropriate instruction builder based on program type
-    let instructionBuilder: BurnmintInstructionBuilder | LockreleaseInstructionBuilder;
-
-    if (programType === 'burnmint-token-pool') {
-      instructionBuilder = new BurnmintInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else if (programType === 'lockrelease-token-pool') {
-      instructionBuilder = new LockreleaseInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else {
-      console.error(`❌ Unsupported program type: ${programType}`);
-      process.exit(1);
-    }
-
     // Show what we're about to do
     console.log('🔄 Generating setChainRateLimit transaction...');
     console.log(`   RPC URL: ${rpcUrl}`);
@@ -128,21 +123,51 @@ export async function setChainRateLimit(
       `   Outbound Rate Limit: ${validatedArgs.outboundEnabled ? 'enabled' : 'disabled'} (capacity: ${validatedArgs.outboundCapacity}, rate: ${validatedArgs.outboundRate})`
     );
 
-    // Build the instruction using Anchor (async now!)
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.setChainRateLimit(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.remoteChainSelector,
-      {
-        enabled: validatedArgs.inboundEnabled,
-        capacity: validatedArgs.inboundCapacity,
-        rate: validatedArgs.inboundRate,
-      },
-      {
-        enabled: validatedArgs.outboundEnabled,
-        capacity: validatedArgs.outboundCapacity,
-        rate: validatedArgs.outboundRate,
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedSetChainRateLimit({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          remoteChainSelector: validatedArgs.remoteChainSelector,
+          inbound: toRateLimitConfig(
+            validatedArgs.inboundEnabled,
+            validatedArgs.inboundCapacity,
+            validatedArgs.inboundRate
+          ),
+          outbound: toRateLimitConfig(
+            validatedArgs.outboundEnabled,
+            validatedArgs.outboundCapacity,
+            validatedArgs.outboundRate
+          ),
+        }),
+      async () => {
+        const instructionBuilder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(validatedArgs.programId, programConfig.idl!)
+            : new LockreleaseInstructionBuilder(validatedArgs.programId, programConfig.idl!);
+        return [
+          await instructionBuilder.setChainRateLimit(
+            validatedArgs.mint,
+            validatedArgs.authority,
+            validatedArgs.remoteChainSelector,
+            {
+              enabled: validatedArgs.inboundEnabled,
+              capacity: validatedArgs.inboundCapacity,
+              rate: validatedArgs.inboundRate,
+            },
+            {
+              enabled: validatedArgs.outboundEnabled,
+              capacity: validatedArgs.outboundCapacity,
+              rate: validatedArgs.outboundRate,
+            }
+          ),
+        ];
       }
     );
     console.log('   ✅ Instruction built successfully');
@@ -151,12 +176,11 @@ export async function setChainRateLimit(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'setChainRateLimit',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
 
     cmdLogger.info(
       {
