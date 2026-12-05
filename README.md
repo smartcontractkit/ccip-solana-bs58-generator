@@ -7,8 +7,9 @@
 CLI (`cct-solana-tx`) that builds, simulates, and Base58-encodes Solana CCIP token-pool admin
 transactions for execution through a Squads multisig. It does not sign or send by default — the
 encoded output is imported into Squads. `--execute` signs and sends with a local keypair (EOA), and
-the read-only commands (`get-state`, `get-chain-config`, `inspect-token`, `derive-accounts`) fetch
-and display on-chain state instead of producing a transaction.
+the read-only commands (`get-state`, `get-chain-config`, `get-chain-config-v2`,
+`get-token-admin-registry`, `inspect-token`, `derive-accounts`) fetch and display on-chain state
+instead of producing a transaction.
 
 Agent entry point: [AGENTS.md](AGENTS.md). Documentation map: [docs/index.md](docs/index.md). The
 [command catalog](docs/commands/index.md) has one generated page per CLI instruction
@@ -78,9 +79,9 @@ simulation still returns a document, because the caller needs the error.
 
 | Command | Alias | Purpose | Docs |
 | --- | --- | --- | --- |
-| `burnmint-token-pool` | `bm` | Burn/mint token pool admin (Anchor) | [docs/programs/burnmint-token-pool.md](docs/programs/burnmint-token-pool.md) |
-| `lockrelease-token-pool` | `lr` | Lock/release pool admin + liquidity (Anchor, superset of burnmint) | [docs/programs/lockrelease-token-pool.md](docs/programs/lockrelease-token-pool.md) |
-| `router` | `r` | Token admin registry, address lookup tables, `set_pool` (Anchor) | [docs/programs/router.md](docs/programs/router.md) |
+| `burnmint-token-pool` | `bm` | Burn/mint pool admin + CCIP 2.0 lane config (finality, fees, CCVs, FTF limits) (Anchor) | [docs/programs/burnmint-token-pool.md](docs/programs/burnmint-token-pool.md) |
+| `lockrelease-token-pool` | `lr` | Lock/release pool admin + liquidity + the same CCIP 2.0 set (Anchor, superset of burnmint) | [docs/programs/lockrelease-token-pool.md](docs/programs/lockrelease-token-pool.md) |
+| `router` | `r` | Token admin registry, pool registration + 2.0 interface declaration, address lookup tables (Anchor) | [docs/programs/router.md](docs/programs/router.md) |
 | `spl-token` | `spl` | Mint/multisig/authority operations (non-Anchor) | [docs/programs/spl-token.md](docs/programs/spl-token.md) |
 | `metaplex` | `mpl` | Token metadata update authority (non-Anchor, UMI) | [docs/programs/metaplex.md](docs/programs/metaplex.md) |
 | `utils` | `u` | Helpers: [`derive-accounts`](docs/commands/utils/derive-accounts.md) | [docs/commands/utils/](docs/commands/utils/derive-accounts.md) |
@@ -99,6 +100,7 @@ land here: <a id="create-multisig"></a>`create-multisig` is now
 | `--execute` | Sign and send with a local keypair instead of printing encoded transaction data; requires `--env` or `--rpc-url` |
 | `--keypair <path>` | Keypair file for `--execute` (default `~/.config/solana/id.json`); only valid with `--execute` |
 | `--format <format>` | Transaction output format: `base58` (default) or `base64`; also settable via `CCIP_TX_OUTPUT_FORMAT` (flag wins) |
+| `--json` | Emit one machine-readable JSON object on stdout; all other output goes to stderr (pipe into `jq`, CI, scripts) |
 | `--verbose` | Debug-level logging |
 | `-v, --version` / `-h, --help` | Version / help |
 
@@ -126,6 +128,31 @@ cct-solana-tx bm --env devnet --instruction set-rate-limit-admin \
   --mint "EL4xtGMgYoYtM4FcFnehiQJZFM2AsfqdFikgZK2y9GCo" \
   --authority "<squads-vault-address>" \
   --new-rate-limit-admin "<new-admin-pubkey>"
+```
+
+Configure a lane for CCIP 2.0 — allow faster-than-finality transfers from 10 blocks deep and
+require a CCV on outbound transfers (one instruction writes the lane's whole 2.0 config; sections
+whose flags are omitted keep their current value on `edit-`):
+
+```bash
+cct-solana-tx bm --env devnet --instruction init-chain-config-v2 \
+  --program-id "3BrkN1XcyeafuMZxomLZBUVdasEtpdMmpWfsEQmzN7vo" \
+  --mint "EL4xtGMgYoYtM4FcFnehiQJZFM2AsfqdFikgZK2y9GCo" \
+  --authority "<squads-vault-address>" \
+  --remote-chain-selector "16015286601757825753" \
+  --block-depth "10" \
+  --outbound-ccvs '["<ccv-program-pubkey>"]'
+```
+
+Then declare the pool a CCIP 2.0 pool on the Router, so 2.0 lanes start using the config above
+(the token administrator signs):
+
+```bash
+cct-solana-tx r --env devnet --instruction set-pool-interface-implementation \
+  --program-id "<router-program-id>" \
+  --mint "EL4xtGMgYoYtM4FcFnehiQJZFM2AsfqdFikgZK2y9GCo" \
+  --authority "<token-administrator>" \
+  --interface-version "2"
 ```
 
 The CLI compiles a legacy message, simulates a v0 copy of it, and prints the Base58-encoded

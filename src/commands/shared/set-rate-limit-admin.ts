@@ -4,13 +4,17 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, SetRateLimitAdminOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
 import { InstructionBuilder as LockreleaseInstructionBuilder } from '../../programs/lockrelease-token-pool/instructions.js';
 
 /**
- * Shared set rate limit admin implementation
+ * Shared set rate limit admin implementation.
+ * Instructions come from the SDK's generateUnsignedSetRateLimitAdmin; when the pool state is not
+ * readable on-chain the local manual builder produces the same instruction (parity-tested).
  */
 export async function setRateLimitAdmin(
   options: SetRateLimitAdminOptions,
@@ -22,12 +26,6 @@ export async function setRateLimitAdmin(
   try {
     // Get global options and program config
     const globalOptions = command.parent?.parent?.opts() || command.parent?.opts() || {};
-    const programConfig = getProgramConfig(programType);
-
-    if (!programConfig?.idl) {
-      console.error(`❌ ${programConfig.displayName} IDL not available`);
-      process.exit(1);
-    }
 
     // Validate arguments (this handles the PublicKey conversion)
     const parsed = validateArgs(SetRateLimitAdminArgsSchema, {
@@ -67,24 +65,35 @@ export async function setRateLimitAdmin(
     console.log(`   New Rate Limit Admin: ${newRateLimitAdmin.toString()}`);
 
     // Create the appropriate instruction builder based on program type
-    let ix;
-    if (programType === 'burnmint-token-pool') {
-      const builder = new BurnmintInstructionBuilder(programId, programConfig.idl);
-      console.log('⚙️  Building transaction instruction...');
-      ix = await builder.setRateLimitAdmin(mint, authority, newRateLimitAdmin);
-    } else if (programType === 'lockrelease-token-pool') {
-      const builder = new LockreleaseInstructionBuilder(programId, programConfig.idl);
-      console.log('⚙️  Building transaction instruction...');
-      ix = await builder.setRateLimitAdmin(mint, authority, newRateLimitAdmin);
-    } else {
-      throw new Error(`Unsupported program type: ${programType}`);
-    }
+    const manager = await getManager(rpc);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedSetRateLimitAdmin({
+          payer: authority.toBase58(),
+          authority: authority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          newRateLimitAdmin: newRateLimitAdmin.toBase58(),
+          poolProgramAddress: programId.toBase58(),
+        }),
+      async () => {
+        const programConfig = getProgramConfig(programType);
+        if (!programConfig?.idl) {
+          throw new Error(`${programConfig.displayName} IDL not available`);
+        }
+        const builder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(programId, programConfig.idl)
+            : new LockreleaseInstructionBuilder(programId, programConfig.idl);
+        return [await builder.setRateLimitAdmin(mint, authority, newRateLimitAdmin)];
+      }
+    );
     console.log('   ✅ Instruction built successfully');
 
     console.log('🔄 Building and simulating transaction...');
     const tx = await finalizeTransaction({
       txBuilder,
-      instructions: [ix],
+      instructions,
       payer: authority,
       instructionName: `${programType}.set-rate-limit-admin`,
       command,

@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { InstructionBuilder } from '../../programs/router/instructions.js';
 import { getProgramConfig } from '../../types/program-registry.js';
 
@@ -47,19 +49,33 @@ export async function transferAdminRoleCommand(
 
     const transactionOptions: TransactionOptions = { rpcUrl: rpc };
     const transactionBuilder = new TransactionBuilder(transactionOptions);
-    const instructionBuilder = new InstructionBuilder(programId, programConfig.idl);
 
     console.log('🔄 Generating transfer_admin_role_token_admin_registry transaction...');
-    const instruction = await instructionBuilder.transferAdminRoleTokenAdminRegistry(
-      mint,
-      authority,
-      newAdmin
+    // Build through the SDK, falling back to the local manual builder when the SDK's on-chain
+    // validation cannot complete (registry not readable).
+    const manager = await getManager(rpc);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedTransferAdmin({
+          payer: authority.toBase58(),
+          authority: authority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          address: programId.toBase58(),
+          newAdmin: newAdmin.toBase58(),
+        }),
+      async () => [
+        await new InstructionBuilder(
+          programId,
+          programConfig.idl!
+        ).transferAdminRoleTokenAdminRegistry(mint, authority, newAdmin),
+      ]
     );
 
     console.log('🔄 Building and simulating transaction...');
     await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: authority!,
       instructionName: 'router.transfer_admin_role_token_admin_registry',
       command,

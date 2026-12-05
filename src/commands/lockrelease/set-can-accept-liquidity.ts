@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig } from '../../types/program-registry.js';
 import type { CommandContext, SetCanAcceptLiquidityOptions } from '../../types/command.js';
 import { InstructionBuilder } from '../../programs/lockrelease-token-pool/instructions.js';
@@ -89,12 +91,26 @@ export async function setCanAcceptLiquidityCommand(
     console.log(`   Authority (Pool Owner): ${validatedArgs.authority.toString()}`);
     console.log(`   Allow Liquidity: ${validatedArgs.allow}`);
 
-    // Build the instruction
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.setCanAcceptLiquidity(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.allow
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedSetCanAcceptLiquidity({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          allow: validatedArgs.allow,
+        }),
+      async () => [
+        await instructionBuilder.setCanAcceptLiquidity(
+          validatedArgs.mint,
+          validatedArgs.authority,
+          validatedArgs.allow
+        ),
+      ]
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -102,7 +118,7 @@ export async function setCanAcceptLiquidityCommand(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'setCanAcceptLiquidity',
       command,

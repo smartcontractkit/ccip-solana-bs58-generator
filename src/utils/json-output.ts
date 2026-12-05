@@ -157,6 +157,9 @@ export function redirectChatterToStderr(): void {
   const stderr = console.error.bind(console);
   console.log = stderr;
   console.info = stderr;
+  // `console.debug` also writes to stdout (Node treats it as an alias of log), and SDK internals
+  // that were handed a bare `console` logger emit their diagnostics through it.
+  console.debug = stderr;
   // Remember the last thing that looked like an error so the exit hook below has something better
   // to report than "command failed".
   console.error = (...args: unknown[]): void => {

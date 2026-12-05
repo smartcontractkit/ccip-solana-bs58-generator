@@ -14,6 +14,13 @@ import { appendRemotePoolAddressesCommand } from './append-remote-pool-addresses
 import { deleteChainConfigCommand } from './delete-chain-config.js';
 import { configureAllowListCommand } from './configure-allow-list.js';
 import { removeFromAllowListCommand } from './remove-from-allow-list.js';
+import { initChainConfigV2Command } from './init-chain-config-v2.js';
+import { editChainConfigV2Command } from './edit-chain-config-v2.js';
+import { getChainConfigV2Command } from './get-chain-config-v2.js';
+import { initFastFinalityRateLimitCommand } from './init-fast-finality-rate-limit.js';
+import { setFastFinalityRateLimitCommand } from './set-fast-finality-rate-limit.js';
+import { deleteFastFinalityRateLimitCommand } from './delete-fast-finality-rate-limit.js';
+import { withdrawFeeTokensCommand } from './withdraw-fee-tokens.js';
 import { applyExecuteAuthority } from '../../utils/keypair.js';
 
 /**
@@ -25,7 +32,7 @@ export function createBurnmintCommands(): Command {
     .alias('bm')
     .requiredOption(
       '--instruction <instruction>',
-      'Instruction to execute (initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, set-chain-rate-limit, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list)'
+      'Instruction to execute (initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, set-chain-rate-limit, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, init-chain-config-v2, edit-chain-config-v2, get-chain-config-v2, init-fast-finality-rate-limit, set-fast-finality-rate-limit, delete-fast-finality-rate-limit, withdraw-fee-tokens)'
     )
     .option(
       '--program-id <programId>',
@@ -105,6 +112,78 @@ export function createBurnmintCommands(): Command {
       '--outbound-rate <rate>',
       'Outbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)'
     )
+    // CCIP 2.0: init/edit-chain-config-v2 section flags. Each section (finality, fees, CCVs) is
+    // opt-in: pass any of its flags to write it; omit all of them to keep the current value
+    // (edit) or the default (init).
+    .option(
+      '--block-depth <depth>',
+      'CCIP 2.0: lowest block depth allowed for faster-than-finality transfers (1-65535; omit for full finality only)'
+    )
+    .option(
+      '--allow-safe <boolean>',
+      'CCIP 2.0: also allow transfers using the safe head (true/false)'
+    )
+    .option(
+      '--fee-enabled <boolean>',
+      "CCIP 2.0: enable the lane's token transfer fee config (true/false; required when any fee flag is set)"
+    )
+    .option(
+      '--dest-gas-overhead <gas>',
+      'CCIP 2.0: gas charged to execute the token transfer on the destination chain'
+    )
+    .option(
+      '--dest-bytes-overhead <bytes>',
+      'CCIP 2.0: data availability bytes (at least 32 for an enabled fee config)'
+    )
+    .option(
+      '--finality-fee-usd-cents <cents>',
+      'CCIP 2.0: fee for default-finality transfers, multiples of 0.01 USD'
+    )
+    .option(
+      '--fast-finality-fee-usd-cents <cents>',
+      'CCIP 2.0: fee for faster-than-finality transfers, multiples of 0.01 USD'
+    )
+    .option(
+      '--finality-bps-fee <bps>',
+      'CCIP 2.0: basis points deducted from default-finality transfers (0-10000)'
+    )
+    .option(
+      '--fast-finality-bps-fee <bps>',
+      'CCIP 2.0: basis points deducted from faster-than-finality transfers (0-10000)'
+    )
+    .option(
+      '--outbound-ccvs <json>',
+      'CCIP 2.0: JSON array of CCV addresses required for transfers to the remote chain'
+    )
+    .option(
+      '--threshold-outbound-ccvs <json>',
+      'CCIP 2.0: JSON array of extra outbound CCVs required from the threshold amount'
+    )
+    .option(
+      '--inbound-ccvs <json>',
+      'CCIP 2.0: JSON array of CCV addresses required for transfers from the remote chain'
+    )
+    .option(
+      '--threshold-inbound-ccvs <json>',
+      'CCIP 2.0: JSON array of extra inbound CCVs required from the threshold amount'
+    )
+    .option(
+      '--ccv-threshold-amount <amount>',
+      'CCIP 2.0: transfer amount from which the threshold CCVs apply (0 disables them)'
+    )
+    // CCIP 2.0: withdraw-fee-tokens
+    .option(
+      '--fee-token-mint <mint>',
+      "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+    )
+    .option(
+      '--recipient <pubkey>',
+      'CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)'
+    )
+    .option(
+      '--amount <amount>',
+      'CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)'
+    )
     .hook('preAction', thisCommand => {
       // Environment/RPC validation is handled by the global preAction hook
       const globalOpts = thisCommand.parent?.opts() || {};
@@ -124,7 +203,7 @@ export function createBurnmintCommands(): Command {
       }
 
       // Most instructions also require --authority (except read-only operations)
-      const readOnlyInstructions = ['get-state', 'get-chain-config'];
+      const readOnlyInstructions = ['get-state', 'get-chain-config', 'get-chain-config-v2'];
       if (globalOpts.execute && readOnlyInstructions.includes(options.instruction)) {
         console.error('❌ --execute is not supported for read-only instructions');
         process.exit(1);
@@ -326,6 +405,67 @@ export function createBurnmintCommands(): Command {
           console.error('    --outbound-rate "0"');
           process.exit(1);
         }
+      } else if (
+        options.instruction === 'init-chain-config-v2' ||
+        options.instruction === 'edit-chain-config-v2'
+      ) {
+        if (!options.remoteChainSelector) {
+          console.error(`❌ ${options.instruction} instruction requires: --remote-chain-selector`);
+          console.error('');
+          console.error('Example (configure FTF + CCVs on a lane):');
+          console.error(
+            `  $ ${BIN_NAME} burnmint-token-pool --instruction init-chain-config-v2 \\`
+          );
+          console.error('    --program-id "3BrkN1XcyeafuMZxomLZBUVdasEtpdMmpWfsEQmzN7vo" \\');
+          console.error('    --mint "EL4xtGMgYoYtM4FcFnehiQJZFM2AsfqdFikgZK2y9GCo" \\');
+          console.error('    --authority "59eNrRrxrZMdqJxS7J3WGaV4MLLog2er14kePiWVjXtY" \\');
+          console.error('    --remote-chain-selector "16015286601757825753" \\');
+          console.error('    --block-depth "10" \\');
+          console.error('    --outbound-ccvs \'["CCV1PublicKey..."]\' \\');
+          console.error('    --ccv-threshold-amount "1000000"');
+          process.exit(1);
+        }
+      } else if (options.instruction === 'get-chain-config-v2') {
+        if (!options.remoteChainSelector) {
+          console.error('❌ get-chain-config-v2 instruction requires: --remote-chain-selector');
+          process.exit(1);
+        }
+      } else if (
+        options.instruction === 'init-fast-finality-rate-limit' ||
+        options.instruction === 'set-fast-finality-rate-limit'
+      ) {
+        const requiredFtf = [
+          'remoteChainSelector',
+          'inboundEnabled',
+          'inboundCapacity',
+          'inboundRate',
+          'outboundEnabled',
+          'outboundCapacity',
+          'outboundRate',
+        ];
+        const missing = requiredFtf.filter(opt => !options[opt]);
+        if (missing.length > 0) {
+          console.error(
+            `❌ ${options.instruction} instruction requires: ${missing.map(opt => `--${opt.replace(/([A-Z])/g, '-$1').toLowerCase()}`).join(', ')}`
+          );
+          process.exit(1);
+        }
+      } else if (options.instruction === 'delete-fast-finality-rate-limit') {
+        if (!options.remoteChainSelector) {
+          console.error(
+            '❌ delete-fast-finality-rate-limit instruction requires: --remote-chain-selector'
+          );
+          process.exit(1);
+        }
+      } else if (options.instruction === 'withdraw-fee-tokens') {
+        const requiredWd = ['feeTokenMint', 'recipient'];
+        const missing = requiredWd.filter(opt => !options[opt]);
+        if (missing.length > 0) {
+          console.error(
+            `❌ withdraw-fee-tokens instruction requires: ${missing.map(opt => `--${opt.replace(/([A-Z])/g, '-$1').toLowerCase()}`).join(', ')}`
+          );
+          process.exit(1);
+        }
       }
     })
     .addHelpText(
@@ -449,6 +589,15 @@ Available Instructions:
 🚦 Rate Limiting (Separate from Chain Config):
   • set-chain-rate-limit         Configure inbound/outbound rate limits (must run AFTER init-chain-remote-config)
 
+🆕 CCIP 2.0 (Chain Config V2, FTF, Fees):
+  • init-chain-config-v2         Create a lane's 2.0 config: allowed finality, transfer fees, CCVs (opt-in sections)
+  • edit-chain-config-v2         Edit a lane's 2.0 config; omitted sections keep their current value
+  • get-chain-config-v2          Read a lane's 2.0 config and FTF rate-limit override
+  • init-fast-finality-rate-limit    Create separate FTF rate-limit buckets for a lane
+  • set-fast-finality-rate-limit     Update a lane's FTF rate-limit buckets
+  • delete-fast-finality-rate-limit  Remove a lane's FTF override (falls back to standard limits)
+  • withdraw-fee-tokens          Withdraw accrued fees (LINK/wSOL/in-token BPS) from the pool's fee vault
+
 🛡️  Access Control:
   • configure-allow-list         Configure allowed addresses list
   • remove-from-allow-list       Remove addresses from allowed list
@@ -493,10 +642,24 @@ Available Instructions:
         removeFromAllowListCommand(options, command);
       } else if (options.instruction === 'set-chain-rate-limit') {
         setChainRateLimitCommand(options, command);
+      } else if (options.instruction === 'init-chain-config-v2') {
+        initChainConfigV2Command(options, command);
+      } else if (options.instruction === 'edit-chain-config-v2') {
+        editChainConfigV2Command(options, command);
+      } else if (options.instruction === 'get-chain-config-v2') {
+        getChainConfigV2Command(options, command);
+      } else if (options.instruction === 'init-fast-finality-rate-limit') {
+        initFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'set-fast-finality-rate-limit') {
+        setFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'delete-fast-finality-rate-limit') {
+        deleteFastFinalityRateLimitCommand(options, command);
+      } else if (options.instruction === 'withdraw-fee-tokens') {
+        withdrawFeeTokensCommand(options, command);
       } else {
         console.error(`❌ Unknown instruction: ${options.instruction}`);
         console.error(
-          'Available instructions: initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, set-chain-rate-limit'
+          'Available instructions: initialize-pool, create-token-account, accept-ownership, transfer-ownership, set-rate-limit-admin, get-state, get-chain-config, get-chain-config-v2, init-chain-remote-config, edit-chain-remote-config, set-chain-rate-limit, append-remote-pool-addresses, delete-chain-config, configure-allow-list, remove-from-allow-list, init-chain-config-v2, edit-chain-config-v2, init-fast-finality-rate-limit, set-fast-finality-rate-limit, delete-fast-finality-rate-limit, withdraw-fee-tokens'
         );
         process.exit(1);
       }

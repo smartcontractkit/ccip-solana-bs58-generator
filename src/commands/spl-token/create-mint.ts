@@ -4,6 +4,8 @@ import { Connection, PublicKey, TransactionInstruction } from '@solana/web3.js';
 import { validateArgs } from '../../utils/validation.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildResultWithFallback } from '../../sdk/fallback.js';
 import { CreateMintArgsSchema } from '../../types/index.js';
 import { logger } from '../../utils/logger.js';
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
@@ -158,7 +160,7 @@ async function validateCreateMintParameters(params: CreateMintParams): Promise<v
 }
 
 /**
- * Create a mint with Metaplex metadata using UMI
+ * Create a mint with Metaplex metadata using the SDK's deployToken
  */
 async function createMintWithMetaplex(
   params: CreateMintParams,
@@ -168,110 +170,103 @@ async function createMintWithMetaplex(
   try {
     logger.info('🎨 Creating mint with Metaplex metadata...');
 
-    // Set up UMI with noop signer for instruction building
-    const tokenProgramId =
-      params.tokenProgram === 'token-2022' ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
+    // Build through the SDK's deployToken (withMetaplex), which produces the same instruction
+    // sequence the local builder did: createAccountWithSeed, initializeMint, Metaplex createV1.
+    // The local builder remains the fallback when the SDK path cannot complete.
+    const manager = await getManager(rpcUrl);
+    const { instructions, tokenAddress } = await buildResultWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedDeployToken({
+          payer: params.authority.toBase58(),
+          decimals: params.decimals,
+          tokenProgram: params.tokenProgram,
+          withMetaplex: true,
+          name: params.name!,
+          symbol: params.symbol!,
+          ...(params.uri ? { uri: params.uri } : {}),
+          ...(params.initialSupply && params.initialSupply > 0n
+            ? { preMint: params.initialSupply, preMintRecipient: params.recipient!.toBase58() }
+            : {}),
+        }),
+      async () => {
+        const tokenProgramId =
+          params.tokenProgram === 'token-2022' ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
+        const seed = `mint_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+        const mintAddress = await PublicKey.createWithSeed(params.authority, seed, tokenProgramId);
 
-    // Generate deterministic mint address using createAccountWithSeed
-    const seed = `mint_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-    const mintAddress = await PublicKey.createWithSeed(params.authority, seed, tokenProgramId);
+        const umi = createUmi(rpcUrl)
+          .use(mplTokenMetadata())
+          .use(mplToolbox())
+          .use(signerIdentity(createNoopSigner(umiPk(params.authority.toBase58()))));
 
-    const umi = createUmi(rpcUrl)
-      .use(mplTokenMetadata())
-      .use(mplToolbox())
-      .use(signerIdentity(createNoopSigner(umiPk(params.authority.toBase58()))));
+        const umiMintPk = umiPk(mintAddress.toBase58());
 
-    // Create UMI public key from our deterministic address
-    const umiMintPk = umiPk(mintAddress.toBase58());
+        logger.info(`📋 Generated mint address: ${mintAddress.toBase58()}`);
+        logger.info(`📋 Mint seed: ${seed}`);
 
-    logger.info(`📋 Generated mint address: ${mintAddress.toBase58()}`);
-    logger.info(`📋 Mint seed: ${seed}`);
-    logger.info(`📋 Using token program: ${tokenProgramId.toBase58()}`);
+        const connection = createConnection(rpcUrl);
+        const builder = new SplInstructionBuilder(tokenProgramId);
 
-    // Step 1: Create the mint account using SPL Token instructions (deterministic)
-    const connection = createConnection(rpcUrl);
-    const builder = new SplInstructionBuilder(tokenProgramId);
+        const createMintInstructions = await builder.createMintWithSeed(
+          mintAddress,
+          params.authority,
+          seed,
+          params.authority,
+          params.decimals,
+          connection
+        );
 
-    const createMintInstructions = await builder.createMintWithSeed(
-      mintAddress,
-      params.authority,
-      seed,
-      params.authority, // freeze authority = mint authority
-      params.decimals,
-      connection
+        findMetadataPda(umi, { mint: umiMintPk });
+        const metadataBuilder = createV1(umi, {
+          mint: umiMintPk,
+          authority: umi.identity,
+          name: params.name!,
+          symbol: params.symbol!,
+          uri: params.uri!,
+          sellerFeeBasisPoints: percentAmount(0),
+          decimals: params.decimals,
+          splTokenProgram: umiPk(tokenProgramId.toBase58()),
+          tokenStandard: TokenStandard.Fungible,
+        });
+        const allInstructions = metadataBuilder.getInstructions();
+        const lastInstruction = allInstructions[allInstructions.length - 1];
+        if (!lastInstruction) {
+          throw new Error('No metadata instruction generated');
+        }
+        const metadataInstruction = toWeb3JsInstruction(lastInstruction);
+
+        const instructions: TransactionInstruction[] = [
+          ...createMintInstructions,
+          metadataInstruction,
+        ];
+
+        if (params.initialSupply && params.initialSupply > 0n) {
+          const recipientAta = findAssociatedTokenAddress(
+            mintAddress,
+            params.recipient!,
+            tokenProgramId
+          );
+          instructions.push(
+            builder.createAssociatedTokenAccountWithAddress(
+              params.authority,
+              recipientAta,
+              params.recipient!,
+              mintAddress
+            )
+          );
+          instructions.push(
+            builder.mintTo(mintAddress, recipientAta, params.authority, params.initialSupply)
+          );
+        }
+        return { instructions, tokenAddress: mintAddress.toBase58() };
+      }
     );
-
-    // Step 2: Create Metaplex metadata instruction separately
-    const [metadataPda] = findMetadataPda(umi, { mint: umiMintPk });
-
-    // Use UMI's createV1 but only extract the metadata instruction
-    const metadataBuilder = createV1(umi, {
-      mint: umiMintPk,
-      authority: umi.identity,
-      name: params.name!,
-      symbol: params.symbol!,
-      uri: params.uri!,
-      sellerFeeBasisPoints: percentAmount(0),
-      decimals: params.decimals,
-      splTokenProgram: umiPk(tokenProgramId.toBase58()),
-      tokenStandard: TokenStandard.Fungible,
-    });
-
-    // Get only the metadata instruction (skip mint creation)
-    const allInstructions = metadataBuilder.getInstructions();
-
-    // Find the metadata instruction (usually the last one)
-    const lastInstruction = allInstructions[allInstructions.length - 1];
-    if (!lastInstruction) {
-      throw new Error('No metadata instruction generated');
-    }
-    const metadataInstruction = toWeb3JsInstruction(lastInstruction);
-
-    const instructions: TransactionInstruction[] = [...createMintInstructions, metadataInstruction];
-
-    logger.info(`📋 Generated ${instructions.length} instructions for mint + metadata creation`);
-
-    // Handle initial supply if specified
-    if (params.initialSupply && params.initialSupply > 0) {
-      logger.info('💰 Adding initial supply mint instructions...');
-
-      // Calculate ATA for recipient
-      const recipientAta = findAssociatedTokenAddress(
-        mintAddress,
-        params.recipient!,
-        tokenProgramId
-      );
-
-      logger.info(`📋 Creating ATA for recipient: ${recipientAta.toBase58()}`);
-
-      // Always create ATA instruction (it will fail gracefully if it already exists)
-      const createAtaIx = builder.createAssociatedTokenAccountWithAddress(
-        params.authority,
-        recipientAta,
-        params.recipient!,
-        mintAddress
-      );
-      instructions.push(createAtaIx);
-
-      // Add mint instruction using SPL Token builder
-      const mintToIx = builder.mintTo(
-        mintAddress,
-        recipientAta,
-        params.authority,
-        params.initialSupply
-      );
-      instructions.push(mintToIx);
-
-      logger.info(
-        `📋 Will mint ${params.initialSupply.toString()} smallest units to ${recipientAta.toBase58()}`
-      );
-    }
+    logger.info(`📋 Generated mint address: ${tokenAddress}`);
 
     // Build transaction
     const tb = new TransactionBuilder({ rpcUrl });
     logger.info('🔄 Building and simulating transaction...');
-
-    logger.info(`📋 Metadata PDA: ${metadataPda}`);
 
     await finalizeTransaction({
       txBuilder: tb,
@@ -314,7 +309,86 @@ async function createPlainMint(
       params.tokenProgram === 'token-2022' ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
     logger.info(`📋 Using token program: ${tokenProgramId.toBase58()}`);
 
-    // Generate deterministic mint address using createAccountWithSeed
+    const backend = resolveMetadataBackend(params);
+
+    // The `none` backend builds through the SDK's deployToken (same createAccountWithSeed +
+    // initializeMint sequence, plus optional pre-mint); the token-2022 embedded-metadata backend
+    // has no SDK equivalent and stays entirely local.
+    if (backend === 'none') {
+      const manager = await getManager(rpcUrl);
+      const { instructions, tokenAddress } = await buildResultWithFallback(
+        manager,
+        m =>
+          m.generateUnsignedDeployToken({
+            payer: params.authority.toBase58(),
+            decimals: params.decimals,
+            tokenProgram: params.tokenProgram,
+            withMetaplex: false,
+            ...(params.initialSupply && params.initialSupply > 0n
+              ? { preMint: params.initialSupply, preMintRecipient: params.recipient!.toBase58() }
+              : {}),
+          }),
+        async () => {
+          const seed = `mint_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+          const mintAddress = await PublicKey.createWithSeed(
+            params.authority,
+            seed,
+            tokenProgramId
+          );
+          logger.info(`📋 Generated mint address: ${mintAddress.toBase58()}`);
+          logger.info(`📋 Mint seed: ${seed}`);
+
+          const builder = new SplInstructionBuilder(tokenProgramId);
+          const instructions: TransactionInstruction[] = [];
+          const createMintInstructions = await builder.createMintWithSeed(
+            mintAddress,
+            params.authority,
+            seed,
+            params.authority,
+            params.decimals,
+            connection
+          );
+          instructions.push(...createMintInstructions);
+
+          if (params.initialSupply && params.initialSupply > 0n) {
+            const recipientAta = findAssociatedTokenAddress(
+              mintAddress,
+              params.recipient!,
+              tokenProgramId
+            );
+            instructions.push(
+              builder.createAssociatedTokenAccountWithAddress(
+                params.authority,
+                recipientAta,
+                params.recipient!,
+                mintAddress
+              )
+            );
+            instructions.push(
+              builder.mintTo(mintAddress, recipientAta, params.authority, params.initialSupply)
+            );
+          }
+          return { instructions, tokenAddress: mintAddress.toBase58() };
+        }
+      );
+      logger.info(`📋 Generated mint address: ${tokenAddress}`);
+
+      const tb = new TransactionBuilder({ rpcUrl });
+      logger.info('🔄 Building and simulating transaction...');
+
+      await finalizeTransaction({
+        txBuilder: tb,
+        instructions,
+        payer: params.authority,
+        instructionName: 'spl-token.create_mint',
+        command,
+      });
+
+      logger.info('✅ Transaction simulation completed');
+      return;
+    }
+
+    // Token-2022 embedded metadata: local-only path (no SDK equivalent).
     const seed = `mint_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const mintAddress = await PublicKey.createWithSeed(params.authority, seed, tokenProgramId);
     logger.info(`📋 Generated mint address: ${mintAddress.toBase58()}`);
@@ -331,14 +405,12 @@ async function createPlainMint(
       params.authority, // freeze authority = mint authority
       params.decimals,
       connection,
-      resolveMetadataBackend(params) === 'token-2022'
-        ? {
-            name: params.name!,
-            symbol: params.symbol!,
-            uri: params.uri!,
-            updateAuthority: params.authority,
-          }
-        : undefined
+      {
+        name: params.name!,
+        symbol: params.symbol!,
+        uri: params.uri!,
+        updateAuthority: params.authority,
+      }
     );
     instructions.push(...createMintInstructions);
 

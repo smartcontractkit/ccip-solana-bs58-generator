@@ -27,6 +27,7 @@ cct-solana-tx r --instruction inspect-token --env devnet [flags]
 | `--mint` | mint | yes | Token mint address (required for registry instructions, optional for append-to-lookup-table) |
 | `--authority` | authority | yes | Authority public key (required for all instructions) |
 | `--pool-program-id` | pubkey | yes | Pool program ID (required for create-lookup-table, optional for append-to-lookup-table) |
+| `--account-resolution` | type | optional | CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version) |
 
 ## Source
 

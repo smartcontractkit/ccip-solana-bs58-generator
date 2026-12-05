@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, ConfigureAllowListOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
@@ -72,25 +74,34 @@ export async function configureAllowList(
     console.log(`   Addresses to add: ${add.length} addresses`);
     console.log(`   Enabled: ${enabled}`);
 
-    // Create the appropriate instruction builder based on program type
-    let ix;
-    if (programType === 'burnmint-token-pool') {
-      const builder = new BurnmintInstructionBuilder(programId, programConfig.idl);
-      console.log('⚙️  Building transaction instruction...');
-      ix = await builder.configureAllowList(mint, authority, add, enabled);
-    } else if (programType === 'lockrelease-token-pool') {
-      const builder = new LockreleaseInstructionBuilder(programId, programConfig.idl);
-      console.log('⚙️  Building transaction instruction...');
-      ix = await builder.configureAllowList(mint, authority, add, enabled);
-    } else {
-      throw new Error(`Unsupported program type: ${programType}`);
-    }
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    const manager = await getManager(rpc);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedConfigureAllowlist({
+          payer: authority.toBase58(),
+          authority: authority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          poolProgramAddress: programId.toBase58(),
+          add: add.map(a => a.toBase58()),
+          enabled,
+        }),
+      async () => {
+        const builder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(programId, programConfig.idl!)
+            : new LockreleaseInstructionBuilder(programId, programConfig.idl!);
+        return [await builder.configureAllowList(mint, authority, add, enabled)];
+      }
+    );
     console.log('   ✅ Instruction built successfully');
 
     console.log('🔄 Building and simulating transaction...');
     const tx = await finalizeTransaction({
       txBuilder,
-      instructions: [ix],
+      instructions,
       payer: authority,
       instructionName: `${programType}.configure-allow-list`,
       command,

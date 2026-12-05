@@ -1,9 +1,11 @@
 import { Command } from 'commander';
 import { createConnection } from './../../utils/connection.js';
-import { TransactionInstruction, PublicKey } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { validateArgs } from '../../utils/validation.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { MetaplexUpdateAuthorityArgsSchema } from '../../types/index.js';
 import { createUmi } from '@metaplex-foundation/umi-bundle-defaults';
 import { InstructionBuilder as MplInstructionBuilder } from '../../programs/metaplex/instructions.js';
@@ -29,17 +31,30 @@ export async function updateMetadataAuthorityCommand(
   }
   const rpcUrl = parsed.data.rpcUrl ?? (global.resolvedRpcUrl as string);
 
-  const umi = createUmi(rpcUrl).use(
-    signerIdentity(createNoopSigner(umiPk(parsed.data.authority.toBase58())))
+  // Build through the SDK's updateMetadataAuthority (Metaplex path — same instruction), falling
+  // back to the local builder when the SDK cannot read/validate the metadata account on-chain.
+  const manager = await getManager(rpcUrl);
+  const ixs = await buildWithFallback(
+    manager,
+    m =>
+      m.generateUnsignedUpdateMetadataAuthority({
+        payer: parsed.data.authority.toBase58(),
+        authority: parsed.data.authority.toBase58(),
+        tokenAddress: parsed.data.mint.toBase58(),
+        newAuthority: parsed.data.newAuthority.toBase58(),
+      }),
+    async () => {
+      const umi = createUmi(rpcUrl).use(
+        signerIdentity(createNoopSigner(umiPk(parsed.data.authority.toBase58())))
+      );
+      await validateMetaplexMetadata(umi, parsed.data.mint, parsed.data.authority, rpcUrl);
+      const mpl = new MplInstructionBuilder(umi);
+      return [
+        mpl.updateAuthority(parsed.data.mint.toBase58(), parsed.data.newAuthority.toBase58()),
+      ];
+    }
   );
 
-  // Validate Metaplex metadata existence and current authority
-  await validateMetaplexMetadata(umi, parsed.data.mint, parsed.data.authority, rpcUrl);
-
-  const mpl = new MplInstructionBuilder(umi);
-  const ix = mpl.updateAuthority(parsed.data.mint.toBase58(), parsed.data.newAuthority.toBase58());
-
-  const ixs: TransactionInstruction[] = [ix];
   const tb = new TransactionBuilder({ rpcUrl });
   logger.info('🔄 Building and simulating transaction...');
   await finalizeTransaction({

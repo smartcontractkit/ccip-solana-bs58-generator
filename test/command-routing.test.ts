@@ -355,6 +355,67 @@ describe('burnmint preAction validation', () => {
     expect(stderr.length).toBeGreaterThan(0);
     expect(stderr.join(' ')).toMatch(/Unknown instruction/);
   });
+
+  it('maps every CCIP 2.0 flag to the schema field the handler reads', async () => {
+    // Commander camelCases flags itself (`--finality-fee-usd-cents` -> `finalityFeeUsdCents`);
+    // the zod schema must read exactly that key or the flag's value is silently dropped. This
+    // parses the real argv through the real command tree, so any flag/schema drift fails here.
+    // The handler fails at the network stub (expected); we capture what it fed the schema and
+    // re-validate it against the real schema.
+    const { InitChainConfigV2ArgsSchema } = await import('../src/types/index.js');
+    const validationModule = await import('../src/utils/validation.js');
+    const realValidate = validationModule.validateArgs;
+    let seenArgs: unknown;
+    const spy = vi.spyOn(validationModule, 'validateArgs').mockImplementation((schema, args) => {
+      if (schema === InitChainConfigV2ArgsSchema) seenArgs = args;
+      return realValidate(schema, args);
+    });
+
+    try {
+      await runWithGlobals(createBurnmintCommands, GLOBALS_OK, [
+        'burnmint-token-pool',
+        '--instruction',
+        'init-chain-config-v2',
+        '--program-id',
+        PK,
+        '--mint',
+        PK,
+        '--authority',
+        PK2,
+        '--remote-chain-selector',
+        '123',
+        '--block-depth',
+        '10',
+        '--allow-safe',
+        'true',
+        '--fee-enabled',
+        'true',
+        '--dest-gas-overhead',
+        '90000',
+        '--dest-bytes-overhead',
+        '32',
+        '--finality-fee-usd-cents',
+        '50',
+        '--fast-finality-fee-usd-cents',
+        '100',
+        '--finality-bps-fee',
+        '250',
+        '--fast-finality-bps-fee',
+        '100',
+      ]);
+      expect(seenArgs).toBeDefined();
+      const parsed = InitChainConfigV2ArgsSchema.safeParse(seenArgs);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.blockDepth).toBe(10);
+        expect(parsed.data.allowSafe).toBe(true);
+        expect(parsed.data.finalityFeeUsdCents).toBe(50);
+        expect(parsed.data.fastFinalityFeeUsdCents).toBe(100);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('lockrelease routing', () => {

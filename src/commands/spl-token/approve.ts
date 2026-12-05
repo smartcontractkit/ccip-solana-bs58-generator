@@ -5,6 +5,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import type { CommandContext, ApproveOptions } from '../../types/command.js';
 import { InstructionBuilder } from '../../programs/spl-token/instructions.js';
 import { detectTokenProgramId } from '../../utils/token.js';
@@ -92,9 +94,6 @@ export async function approveCommand(
 
     const transactionBuilder = new TransactionBuilder(transactionOptions);
 
-    // Create instruction builder
-    const instructionBuilder = new InstructionBuilder(tokenProgram);
-
     // Show what we're about to do
     console.log('🔄 Generating approve transaction...');
     console.log(`   RPC URL: ${rpcUrl}`);
@@ -105,13 +104,32 @@ export async function approveCommand(
     console.log(`   Authority (Token Account Owner): ${validatedArgs.authority.toString()}`);
     console.log(`   Amount: ${validatedArgs.amount.toString()}`);
 
-    // Build the instruction
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = instructionBuilder.approve(
-      tokenAccount,
-      validatedArgs.delegate,
-      validatedArgs.authority,
-      validatedArgs.amount
+    // Build through the SDK's approveToken, falling back to the local builder when the token
+    // account cannot be read on-chain (the SDK resolves and validates it; the CLI's encode-mode
+    // contract lets the simulation gate decide).
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedApproveToken({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          tokenAccount: tokenAccount.toBase58(),
+          delegate: validatedArgs.delegate.toBase58(),
+          amount: validatedArgs.amount,
+        }),
+      async () => {
+        const instructionBuilder = new InstructionBuilder(tokenProgram);
+        return [
+          instructionBuilder.approve(
+            tokenAccount,
+            validatedArgs.delegate,
+            validatedArgs.authority,
+            validatedArgs.amount
+          ),
+        ];
+      }
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -119,7 +137,7 @@ export async function approveCommand(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'approve',
       command,

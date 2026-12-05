@@ -10,8 +10,8 @@ Flags and usage: [commands reference](../commands/index.md). Accounts:
 [PDA derivation](../concepts/pda-derivation.md). Data bytes: [encoding](../concepts/encoding.md).
 
 CCIP Router operations: **token admin registry** lifecycle, **pool registration** (`set_pool`),
-and **Address Lookup Table** management. The `config` and `token_admin_registry` PDAs are
-auto-derived.
+**CCIP 2.0 pool interface declaration**, and **Address Lookup Table** management. The `config`
+and `token_admin_registry` PDAs are auto-derived.
 
 ## Instructions
 
@@ -22,11 +22,31 @@ auto-derived.
 | `accept-admin-role` | `accept_admin_role_token_admin_registry` | none | Config, TokenAdminRegistry[w], Mint, Authority[s,w] |
 | `transfer-admin-role` | `transfer_admin_role_token_admin_registry` | newAdmin(32) | Config, TokenAdminRegistry[w], Mint, Authority[s,w] |
 | `set-pool` | `set_pool` | Vec\<u8\> writable indexes | Config, TokenAdminRegistry[w], Mint, PoolLookupTable, Authority[s,w] |
+| `set-pool-interface-implementation` | `set_pool_interface_implementation` | mint(32)+interfaceVersion(1)+ResolutionType(1) | Config, TokenAdminRegistry[w], Authority[s,w], EventAuthority, Router |
+| `upgrade-token-admin-registry` | `upgrade_token_admin_registry` (discriminator keeps its earlier `…_from_v1` name) | none | Config, TokenAdminRegistry[w], Mint, Authority[s,w], System |
+| `get-token-admin-registry` | (read-only) | — | reads administrator/pool/interface version via the SDK |
 | `create-lookup-table` | (ALT program) | — | builds create+extend via `buildCreateAndExtendAlt` |
 | `append-to-lookup-table` | (ALT program) | — | builds extend via `buildAppendToAlt` |
 | `inspect-token` | (read-only) | — | audits registry + pool + mint authority + ALT; `inspectTokenCommand` |
 
-Builder: `src/programs/router/instructions.ts`. Handlers in `src/commands/router/*`.
+Builder: `src/programs/router/instructions.ts`; 2.0 encoders in
+`src/programs/router/token-admin-registry-v2.ts`. Handlers in `src/commands/router/*`.
+
+## CCIP 2.0 pool interface declaration
+
+`set-pool-interface-implementation` records in the token's TokenAdminRegistry which pool
+interface its pool implements: `--interface-version 1` (CCIP 1.6-compatible) or `2` (CCIP 2.0).
+Declaring **2** is the explicit step that opts a pool into CCIP 2.0 lanes — without it, a 2.0
+pool keeps being called through its 1.6 interface and its `ChainConfigV2` (finality, fees, CCVs)
+is ignored.
+
+The Router accepts exactly one account resolution per interface version; `--account-resolution`
+defaults to it (`NoResolution` for 1, `WithoutExtendedLookupTable` for 2). Routers from 2.0.2
+reject a v2 pool on any other resolution.
+
+`upgrade-token-admin-registry` migrates a registry that predates the 2.0 layout to the latest
+one, keeping administrator, pool, and account resolution — run it first when needed. It is
+permissionless: the authority only pays for the account's growth.
 
 ## inspect-token (read-only auditor)
 
