@@ -15,7 +15,9 @@ as a hint.
 A failed simulation means do not upload the transaction to Squads. The CLI simulates a v0 copy
 of every built transaction; if simulation fails, the encoded output is printed for debugging only.
 In encode mode the failure is a `WARN` and the process still exits 0, so read the simulation section
-rather than trusting the exit code. See [the simulation gate](../decisions/simulation-gate.md).
+rather than trusting the exit code. The closing status line reflects the simulation result: it
+prints `⚠️ Transaction simulation failed` on failure, never a success mark. See
+[the simulation gate](../decisions/simulation-gate.md).
 
 ## Legacy message Squads
 

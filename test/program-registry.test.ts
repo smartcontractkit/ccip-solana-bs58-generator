@@ -39,6 +39,14 @@ describe('burnmint supportedInstructions', () => {
     'deleteChainConfig',
     'configureAllowList',
     'removeFromAllowList',
+    // CCIP 2.0
+    'initChainConfigV2',
+    'editChainConfigV2',
+    'observeChainConfigV2',
+    'initChainConfigOverride',
+    'setChainConfigOverrideRateLimit',
+    'deleteChainConfigOverride',
+    'withdrawFeeTokens',
   ];
   it('matches the documented set', () => {
     expect(PROGRAM_REGISTRY['burnmint-token-pool'].supportedInstructions).toEqual(expected);

@@ -5,6 +5,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, CreateTokenAccountOptions } from '../../types/command.js';
 import { detectTokenProgramId, findAssociatedTokenAddress } from '../../utils/token.js';
@@ -42,30 +44,41 @@ export async function createTokenAccount(
     const { programId, mint, authority, rpcUrl } = parsed.data;
     const rpc = rpcUrl ?? (globalOptions.resolvedRpcUrl as string);
 
-    // Detect SPL Token vs Token-2022 from the mint
-    const connection = createConnection(rpc);
-    const tokenProgramId = await detectTokenProgramId(connection, mint);
-
     // Owner of the ATA is the pool signer PDA (program-specific)
     const [poolSigner] =
       programType === 'burnmint-token-pool'
         ? BurnmintDerivation.derivePoolSignerPda(programId, mint)
         : LockreleaseDerivation.derivePoolSignerPda(programId, mint);
 
-    const ata = findAssociatedTokenAddress(mint, poolSigner, tokenProgramId);
-
-    const builder = new SplInstructionBuilder(tokenProgramId);
-    const ix = builder.createAssociatedTokenAccountIdempotentWithAddress(
-      authority,
-      ata,
-      poolSigner,
-      mint
+    // Build through the SDK, which resolves the token program from the mint itself; fall back
+    // to the local builder (same instruction) when the mint cannot be read on-chain.
+    const manager = await getManager(rpc);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedCreateTokenAccount({
+          payer: authority.toBase58(),
+          tokenAddress: mint.toBase58(),
+          ownerAddress: poolSigner.toBase58(),
+        }),
+      async () => {
+        const connection = createConnection(rpc);
+        const tokenProgramId = await detectTokenProgramId(connection, mint);
+        const ata = findAssociatedTokenAddress(mint, poolSigner, tokenProgramId);
+        const builder = new SplInstructionBuilder(tokenProgramId);
+        return [
+          builder.createAssociatedTokenAccountIdempotentWithAddress(
+            authority,
+            ata,
+            poolSigner,
+            mint
+          ),
+        ];
+      }
     );
 
     console.log('🔄 Generating create pool token account transaction...');
-    console.log(`   Token Program:            ${tokenProgramId.toBase58()}`);
     console.log(`   Pool Signer (ATA owner):  ${poolSigner.toBase58()}`);
-    console.log(`   Pool Token Account (ATA): ${ata.toBase58()}`);
 
     const txOptions: TransactionOptions = { rpcUrl: rpc };
     const txBuilder = new TransactionBuilder(txOptions);
@@ -73,12 +86,11 @@ export async function createTokenAccount(
     console.log('🔄 Building and simulating transaction...');
     await finalizeTransaction({
       txBuilder,
-      instructions: [ix],
+      instructions,
       payer: authority,
       instructionName: `${programType}.create-token-account`,
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     cmdLogger.error({ error: message }, 'createTokenAccount failed');

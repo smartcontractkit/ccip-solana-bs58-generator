@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig } from '../../types/program-registry.js';
 import type { CommandContext, SetRebalancerOptions } from '../../types/command.js';
 import { InstructionBuilder } from '../../programs/lockrelease-token-pool/instructions.js';
@@ -89,12 +91,26 @@ export async function setRebalancerCommand(
     console.log(`   Authority (Pool Owner): ${validatedArgs.authority.toString()}`);
     console.log(`   New Rebalancer: ${validatedArgs.rebalancer.toString()}`);
 
-    // Build the instruction
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.setRebalancer(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.rebalancer
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedSetRebalancer({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          rebalancer: validatedArgs.rebalancer.toBase58(),
+        }),
+      async () => [
+        await instructionBuilder.setRebalancer(
+          validatedArgs.mint,
+          validatedArgs.authority,
+          validatedArgs.rebalancer
+        ),
+      ]
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -102,12 +118,11 @@ export async function setRebalancerCommand(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'setRebalancer',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
 
     cmdLogger.info(
       {

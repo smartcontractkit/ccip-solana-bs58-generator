@@ -70,7 +70,6 @@ export async function createSplMultisigCommand(options: Record<string, string>, 
       instructionName: 'spl.create_multisig',
       command,
     });
-    logger.info('✅ Transaction simulation completed');
   } catch (error) {
     logger.error('❌ Failed to create SPL Token multisig');
     logger.error(`Error: ${error instanceof Error ? error.message : String(error)}`);

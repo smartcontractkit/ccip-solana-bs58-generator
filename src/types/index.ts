@@ -523,6 +523,131 @@ export const RemoveFromAllowListArgsSchema = z.object({
     .optional(),
 });
 
+// ── CCIP 2.0 token pool schemas ─────────────────────────────────────────────
+//
+// init/edit-chain-config-v2 write one ChainConfigV2 PDA holding three sections: allowed
+// finality, token transfer fees, and CCV lists. Each section is opt-in per invocation: the
+// section's flags must be present for it to be written; omitted sections keep their current
+// on-chain value on edit (and default on init). This mirrors the SDK's edit semantics, where
+// passing a section replaces it in full and omitting it keeps the lane's current value.
+
+/** Parse a JSON array of base58 public keys into PublicKey[]. */
+const pubkeyArray = (label: string) =>
+  z.string().transform(val => {
+    try {
+      const items = JSON.parse(val);
+      if (!Array.isArray(items)) throw new Error(`${label} must be a JSON array`);
+      return items.map((addr: string) => new PublicKey(addr));
+    } catch (e) {
+      throw new Error(`Invalid JSON for ${label}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  });
+
+const boolFlag = (label: string) =>
+  z.string().transform(val => {
+    if (val.toLowerCase() === 'true') return true;
+    if (val.toLowerCase() === 'false') return false;
+    throw new Error(`${label} must be "true" or "false"`);
+  });
+
+const u64Flag = (label: string) =>
+  z.string().transform(val => {
+    const num = BigInt(val);
+    if (num < 0) throw new Error(`${label} must be non-negative`);
+    return num;
+  });
+
+const u32Flag = (label: string) =>
+  z.string().transform(val => {
+    const num = Number(val);
+    if (!Number.isInteger(num) || num < 0 || num > 0xffff_ffff) {
+      throw new Error(`${label} must be an integer between 0 and 4294967295`);
+    }
+    return num;
+  });
+
+const u16Flag = (label: string) =>
+  z.string().transform(val => {
+    const num = Number(val);
+    if (!Number.isInteger(num) || num < 0 || num > 0xffff) {
+      throw new Error(`${label} must be an integer between 0 and 65535`);
+    }
+    return num;
+  });
+
+export const InitChainConfigV2ArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  authority: z.string().transform(val => new PublicKey(val)),
+  remoteChainSelector: u64Flag('Remote chain selector'),
+  // Finality section (optional): block depth 1-65535 allows FTF from that depth; allowSafe
+  // additionally allows the `safe` head. Omitted = WAIT_FOR_FINALITY (full finality only).
+  blockDepth: u16Flag('Block depth').optional(),
+  allowSafe: boolFlag('Allow safe').optional(),
+  // Fee section (optional): all fields required together when enabled.
+  feeEnabled: boolFlag('Fee enabled').optional(),
+  destGasOverhead: u32Flag('Destination gas overhead').optional(),
+  destBytesOverhead: u32Flag('Destination bytes overhead').optional(),
+  finalityFeeUsdCents: u32Flag('Finality fee (USD cents)').optional(),
+  fastFinalityFeeUsdCents: u32Flag('Fast finality fee (USD cents)').optional(),
+  finalityBpsFee: u16Flag('Finality BPS fee').optional(),
+  fastFinalityBpsFee: u16Flag('Fast finality BPS fee').optional(),
+  // CCV section (optional): threshold lists require a non-empty base list and a positive
+  // threshold amount.
+  outboundCcvs: pubkeyArray('Outbound CCVs').optional(),
+  thresholdOutboundCcvs: pubkeyArray('Threshold outbound CCVs').optional(),
+  inboundCcvs: pubkeyArray('Inbound CCVs').optional(),
+  thresholdInboundCcvs: pubkeyArray('Threshold inbound CCVs').optional(),
+  ccvThresholdAmount: u64Flag('CCV threshold amount').optional(),
+  rpcUrl: z.string().optional(),
+});
+
+export const EditChainConfigV2ArgsSchema = InitChainConfigV2ArgsSchema;
+
+export const GetChainConfigV2ArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  remoteChainSelector: u64Flag('Remote chain selector'),
+  rpcUrl: z.string().optional(),
+});
+
+export const InitChainConfigOverrideArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  authority: z.string().transform(val => new PublicKey(val)),
+  remoteChainSelector: u64Flag('Remote chain selector'),
+  inboundEnabled: boolFlag('Inbound enabled'),
+  inboundCapacity: u64Flag('Inbound capacity'),
+  inboundRate: u64Flag('Inbound rate'),
+  outboundEnabled: boolFlag('Outbound enabled'),
+  outboundCapacity: u64Flag('Outbound capacity'),
+  outboundRate: u64Flag('Outbound rate'),
+  rpcUrl: z.string().optional(),
+});
+
+export const SetChainConfigOverrideRateLimitArgsSchema = InitChainConfigOverrideArgsSchema;
+
+export const DeleteChainConfigOverrideArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  authority: z.string().transform(val => new PublicKey(val)),
+  remoteChainSelector: u64Flag('Remote chain selector'),
+  rpcUrl: z.string().optional(),
+});
+
+export const WithdrawFeeTokensArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  authority: z.string().transform(val => new PublicKey(val)),
+  /** Mint of the fee token to withdraw (e.g. LINK, wrapped SOL, or the pool's own mint). */
+  feeTokenMint: z.string().transform(val => new PublicKey(val)),
+  /** Wallet or vault whose ATA receives the fees. */
+  recipient: z.string().transform(val => new PublicKey(val)),
+  /** Amount in fee-token base units; omit to withdraw the whole balance. */
+  amount: u64Flag('Amount').optional(),
+  rpcUrl: z.string().optional(),
+});
+
 // Router CLI argument schemas
 export const RouterOwnerProposeAdministratorArgsSchema = z.object({
   programId: z.string().transform(val => new PublicKey(val)),
@@ -626,6 +751,48 @@ export const RouterSetPoolArgsSchema = z.object({
       { message: 'Invalid URL format' }
     )
     .optional(),
+});
+
+export const RouterSetPoolInterfaceImplementationArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  authority: z.string().transform(val => new PublicKey(val)),
+  /** 1 = CCIP 1.6-compatible pool interface, 2 = CCIP 2.0 pool interface. */
+  interfaceVersion: z.string().transform(val => {
+    const num = Number(val);
+    if (num !== 1 && num !== 2) throw new Error('Interface version must be 1 or 2');
+    return num as 1 | 2;
+  }),
+  /**
+   * How the Router resolves the pool's accounts. Optional: defaults to the only resolution the
+   * Router accepts for the interface version (NoResolution for 1, WithoutExtendedLookupTable
+   * for 2).
+   */
+  accountResolution: z
+    .string()
+    .transform(val => {
+      const allowed = ['NoResolution', 'Standard', 'WithoutExtendedLookupTable'] as const;
+      if (!(allowed as readonly string[]).includes(val)) {
+        throw new Error(`Account resolution must be one of ${allowed.join(', ')} (got "${val}")`);
+      }
+      return val as (typeof allowed)[number];
+    })
+    .optional(),
+  rpcUrl: z.string().optional(),
+});
+
+export const RouterUpgradeTokenAdminRegistryArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  /** Signer paying for the registry account's growth; anyone may upgrade. */
+  authority: z.string().transform(val => new PublicKey(val)),
+  rpcUrl: z.string().optional(),
+});
+
+export const RouterGetTokenAdminRegistryArgsSchema = z.object({
+  programId: z.string().transform(val => new PublicKey(val)),
+  mint: z.string().transform(val => new PublicKey(val)),
+  rpcUrl: z.string().optional(),
 });
 
 // Router ALT creation

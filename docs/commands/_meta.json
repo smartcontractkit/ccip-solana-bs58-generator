@@ -179,5 +179,86 @@
     "description": "Read-only audit of one token: the mint (authority, freeze authority, SPL multisig members, Token-2022 extensions), the pool state and its token account, the pool program global config, the CCIP token admin registry, and the address lookup table.",
     "when_to_use": "Verify a deployment, or hand one over. One command covers the roles that are easy to forget: who can still extend the lookup table the router reads on every send, whether the pool token account carries a delegate, and whether the mint has Token-2022 extensions that change what a transfer does. It does not report the pool program's upgrade authority.",
     "read_only": true
+  },
+  "burnmint-token-pool/init-chain-config-v2": {
+    "description": "Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account. Also creates the fee vault ATA where the lane's in-token BPS fee accrues. Sections are opt-in per flag group; omitted sections take their defaults (full finality only, no fees, no CCVs).",
+    "preconditions": "The lane must have no ChainConfigV2 yet (use edit-chain-config-v2 to change one). The authority must be the pool owner and pays the rent. Threshold CCV lists require a non-empty base list and a positive --ccv-threshold-amount.",
+    "failure_modes": "A pre-2.0 pool program rejects the instruction; duplicate or zero-address CCVs are rejected; an enabled fee config with dest-bytes-overhead below 32 is rejected."
+  },
+  "burnmint-token-pool/edit-chain-config-v2": {
+    "description": "Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists. Each section (finality, fees, CCVs) passed by its flags replaces that section in full; sections whose flags are all omitted keep their current on-chain value.",
+    "preconditions": "The lane must already have a ChainConfigV2 (create it with init-chain-config-v2). The authority must be the pool owner and pays for any growth of the account.",
+    "failure_modes": "Same validation as init (CCV duplicates, threshold rules, fee overhead minimums). Kept values are read when the transaction is built, so build close to execution if the config may change meanwhile."
+  },
+  "burnmint-token-pool/get-chain-config-v2": {
+    "description": "Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists. Read-only; no --authority needed.",
+    "failure_modes": "A missing ChainConfigV2 or FTF override is reported as defaults, not an error: full finality only, no fees, no pool CCVs, standard rate limits for FTF."
+  },
+  "burnmint-token-pool/init-fast-finality-rate-limit": {
+    "description": "Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA. Without an override, FTF transfers consume the standard rate limits.",
+    "preconditions": "The lane must have no FTF override yet (use set-fast-finality-rate-limit to change one). The authority must be the pool owner and pays the rent. Enabled limits require rate <= capacity.",
+    "failure_modes": "A pre-2.0 pool program rejects the instruction; an already-existing override is rejected."
+  },
+  "burnmint-token-pool/set-fast-finality-rate-limit": {
+    "description": "Update a lane's existing FTF rate-limit buckets. Callable by the pool owner or the rate-limit admin.",
+    "preconditions": "The FTF override must already exist (create it with init-fast-finality-rate-limit).",
+    "failure_modes": "Anyone else is rejected with Unauthorized (6002)."
+  },
+  "burnmint-token-pool/delete-fast-finality-rate-limit": {
+    "description": "Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority. FTF transfers fall back to the standard rate limits.",
+    "preconditions": "The FTF override must exist. The authority must be the pool owner.",
+    "failure_modes": "Closing a non-existent override is rejected."
+  },
+  "burnmint-token-pool/withdraw-fee-tokens": {
+    "description": "Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing. Omit --amount to withdraw the whole balance.",
+    "preconditions": "The authority must be the pool owner. The pool's balance in the fee token must be positive and at least the amount.",
+    "failure_modes": "An insufficient balance is rejected; a pre-2.0 pool program lacks the instruction."
+  },
+  "lockrelease-token-pool/init-chain-config-v2": {
+    "description": "Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account. Also creates the fee vault ATA where the lane's in-token BPS fee accrues. Sections are opt-in per flag group; omitted sections take their defaults (full finality only, no fees, no CCVs).",
+    "preconditions": "The lane must have no ChainConfigV2 yet (use edit-chain-config-v2 to change one). The authority must be the pool owner and pays the rent. Threshold CCV lists require a non-empty base list and a positive --ccv-threshold-amount.",
+    "failure_modes": "A pre-2.0 pool program rejects the instruction; duplicate or zero-address CCVs are rejected; an enabled fee config with dest-bytes-overhead below 32 is rejected."
+  },
+  "lockrelease-token-pool/edit-chain-config-v2": {
+    "description": "Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists. Each section (finality, fees, CCVs) passed by its flags replaces that section in full; sections whose flags are all omitted keep their current on-chain value.",
+    "preconditions": "The lane must already have a ChainConfigV2 (create it with init-chain-config-v2). The authority must be the pool owner and pays for any growth of the account.",
+    "failure_modes": "Same validation as init (CCV duplicates, threshold rules, fee overhead minimums). Kept values are read when the transaction is built, so build close to execution if the config may change meanwhile."
+  },
+  "lockrelease-token-pool/get-chain-config-v2": {
+    "description": "Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists. Read-only; no --authority needed.",
+    "failure_modes": "A missing ChainConfigV2 or FTF override is reported as defaults, not an error: full finality only, no fees, no pool CCVs, standard rate limits for FTF."
+  },
+  "lockrelease-token-pool/init-fast-finality-rate-limit": {
+    "description": "Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA. Without an override, FTF transfers consume the standard rate limits.",
+    "preconditions": "The lane must have no FTF override yet (use set-fast-finality-rate-limit to change one). The authority must be the pool owner and pays the rent. Enabled limits require rate <= capacity.",
+    "failure_modes": "A pre-2.0 pool program rejects the instruction; an already-existing override is rejected."
+  },
+  "lockrelease-token-pool/set-fast-finality-rate-limit": {
+    "description": "Update a lane's existing FTF rate-limit buckets. Callable by the pool owner or the rate-limit admin.",
+    "preconditions": "The FTF override must already exist (create it with init-fast-finality-rate-limit).",
+    "failure_modes": "Anyone else is rejected with Unauthorized (6002)."
+  },
+  "lockrelease-token-pool/delete-fast-finality-rate-limit": {
+    "description": "Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority. FTF transfers fall back to the standard rate limits.",
+    "preconditions": "The FTF override must exist. The authority must be the pool owner.",
+    "failure_modes": "Closing a non-existent override is rejected."
+  },
+  "lockrelease-token-pool/withdraw-fee-tokens": {
+    "description": "Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing. Omit --amount to withdraw the whole balance.",
+    "preconditions": "The authority must be the pool owner. The pool's balance in the fee token must be positive and at least the amount.",
+    "failure_modes": "An insufficient balance is rejected; a pre-2.0 pool program lacks the instruction."
+  },
+  "router/set-pool-interface-implementation": {
+    "description": "Record in the token's TokenAdminRegistry which pool interface its pool implements: 1 (CCIP 1.6-compatible) or 2 (CCIP 2.0). Declaring 2 is the explicit step that opts a pool into CCIP 2.0 lanes. The account resolution defaults to the only value the Router accepts for the interface version (NoResolution for 1, WithoutExtendedLookupTable for 2).",
+    "preconditions": "The authority must be the token administrator. The registry must be at the Router's latest layout \u2014 run upgrade-token-admin-registry first when it predates the 2.0 layout.",
+    "failure_modes": "A v2 pool with any resolution other than WithoutExtendedLookupTable is rejected by routers from 2.0.2 on."
+  },
+  "router/upgrade-token-admin-registry": {
+    "description": "Migrate a token's TokenAdminRegistry account to the Router's latest layout, keeping its administrator, pool, and account resolution. Permissionless: the authority only pays for the account's growth.",
+    "failure_modes": "A registry already at the latest layout is rejected."
+  },
+  "router/get-token-admin-registry": {
+    "description": "Read a token's TokenAdminRegistry: administrator, pending administrator, pool lookup table and writable indexes, and the CCIP 2.0 fields (pool interface version, account resolution). Read-only; no --authority needed.",
+    "failure_modes": "A token with no registry is reported as not registered, not an error."
   }
 }

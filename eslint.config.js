@@ -32,7 +32,10 @@ export default [
       prettier: prettierPlugin,
     },
     rules: {
-      // Core TypeScript rules that should exist
+      // Core TypeScript rules should exist.
+      // The base js.configs.recommended no-unused-vars lacks the ^_ ignore pattern and flags
+      // type-position callback params; the TS-specific rule below governs TS files instead.
+      'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/prefer-as-const': 'error',

@@ -55,7 +55,6 @@ export async function updateMetadataAuthorityCommand(
       instructionName: 'spl.update_metadata_authority',
       command,
     });
-    logger.info('✅ Transaction simulation completed');
   } catch (error) {
     logger.error('❌ Failed to update metadata authority');
     logger.error(`Error: ${error instanceof Error ? error.message : String(error)}`);

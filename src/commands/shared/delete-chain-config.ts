@@ -4,6 +4,8 @@ import { validateArgs } from '../../utils/validation.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildWithFallback } from '../../sdk/fallback.js';
 import { getProgramConfig, type ProgramName } from '../../types/program-registry.js';
 import type { CommandContext, DeleteChainConfigOptions } from '../../types/command.js';
 import { InstructionBuilder as BurnmintInstructionBuilder } from '../../programs/burnmint-token-pool/instructions.js';
@@ -84,24 +86,6 @@ export async function deleteChainConfig(
 
     const transactionBuilder = new TransactionBuilder(transactionOptions);
 
-    // Create the appropriate instruction builder based on program type
-    let instructionBuilder: BurnmintInstructionBuilder | LockreleaseInstructionBuilder;
-
-    if (programType === 'burnmint-token-pool') {
-      instructionBuilder = new BurnmintInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else if (programType === 'lockrelease-token-pool') {
-      instructionBuilder = new LockreleaseInstructionBuilder(
-        validatedArgs.programId,
-        programConfig.idl!
-      );
-    } else {
-      console.error(`❌ Unsupported program type: ${programType}`);
-      process.exit(1);
-    }
-
     // Show what we're about to do
     console.log('🔄 Generating deleteChainConfig transaction...');
     console.log(`   RPC URL: ${rpcUrl}`);
@@ -110,12 +94,32 @@ export async function deleteChainConfig(
     console.log(`   Authority: ${validatedArgs.authority.toString()}`);
     console.log(`   Remote Chain Selector: ${validatedArgs.remoteChainSelector}`);
 
-    // Build the instruction using Anchor (async now!)
-    console.log('⚙️  Building transaction instruction...');
-    const instruction = await instructionBuilder.deleteChainConfig(
-      validatedArgs.mint,
-      validatedArgs.authority,
-      validatedArgs.remoteChainSelector
+    // Build through the SDK, falling back to the local manual builder when the pool state
+    // is not readable on-chain (parity-tested to produce the same instruction).
+    const manager = await getManager(rpcUrl);
+    const instructions = await buildWithFallback(
+      manager,
+      m =>
+        m.generateUnsignedDeleteChainRemoteConfig({
+          payer: validatedArgs.authority.toBase58(),
+          authority: validatedArgs.authority.toBase58(),
+          tokenAddress: validatedArgs.mint.toBase58(),
+          poolProgramAddress: validatedArgs.programId.toBase58(),
+          remoteChainSelector: validatedArgs.remoteChainSelector,
+        }),
+      async () => {
+        const instructionBuilder =
+          programType === 'burnmint-token-pool'
+            ? new BurnmintInstructionBuilder(validatedArgs.programId, programConfig.idl!)
+            : new LockreleaseInstructionBuilder(validatedArgs.programId, programConfig.idl!);
+        return [
+          await instructionBuilder.deleteChainConfig(
+            validatedArgs.mint,
+            validatedArgs.authority,
+            validatedArgs.remoteChainSelector
+          ),
+        ];
+      }
     );
     console.log('   ✅ Instruction built successfully');
 
@@ -123,12 +127,11 @@ export async function deleteChainConfig(
     console.log('🔄 Building and simulating transaction...');
     const transaction = await finalizeTransaction({
       txBuilder: transactionBuilder,
-      instructions: [instruction],
+      instructions,
       payer: validatedArgs.authority,
       instructionName: 'deleteChainConfig',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
 
     cmdLogger.info(
       {

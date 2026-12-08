@@ -5,6 +5,8 @@ import { RouterAppendToLookupTableArgsSchema } from '../../types/index.js';
 import { finalizeTransaction } from '../../utils/finalize-transaction.js';
 import { TransactionDisplay } from '../../utils/display.js';
 import { TransactionBuilder } from '../../core/transaction-builder.js';
+import { getManager } from '../../sdk/manager.js';
+import { buildResultWithFallback } from '../../sdk/fallback.js';
 import { buildAppendToAlt, deriveCcipBaseAddresses } from '../../utils/alt.js';
 import { createChildLogger, logger } from '../../utils/logger.js';
 
@@ -104,12 +106,46 @@ export async function appendToLookupTableCommand(
       'Appending addresses to existing ALT'
     );
 
-    const { instructions, totalAddressesAfterAppend } = await buildAppendToAlt({
-      connection,
-      authority: parsed.data.authority,
-      lookupTableAddress: parsed.data.lookupTableAddress,
-      additionalAddresses: addressesToAppend,
-    });
+    // Build through the SDK's appendToLookupTable, falling back to the local builder when the
+    // SDK cannot resolve the pool state on-chain (CCIP-address mode needs the pool to exist).
+    // The SDK additionally rejects addresses already present in the ALT.
+    const manager = await getManager(rpcUrl);
+    const { instructions, totalAddressesAfterAppend } = await buildResultWithFallback(
+      manager,
+      async m => {
+        const unsigned = await m.generateUnsignedAppendToLookupTable(
+          hasCcipParams
+            ? {
+                payer: parsed.data.authority.toBase58(),
+                authority: parsed.data.authority.toBase58(),
+                lookupTableAddress: parsed.data.lookupTableAddress.toBase58(),
+                tokenAddress: parsed.data.mint!.toBase58(),
+                poolProgramAddress: parsed.data.poolProgramId!.toBase58(),
+                additionalAddresses: parsed.data.additionalAddresses.map(a => a.toBase58()),
+              }
+            : {
+                payer: parsed.data.authority.toBase58(),
+                authority: parsed.data.authority.toBase58(),
+                lookupTableAddress: parsed.data.lookupTableAddress.toBase58(),
+                additionalAddresses: parsed.data.additionalAddresses.map(a => a.toBase58()),
+              }
+        );
+        // Recompute the post-append count the CLI reports; the SDK does not return it.
+        const table = await connection.getAddressLookupTable(parsed.data.lookupTableAddress);
+        return {
+          instructions: unsigned.instructions,
+          totalAddressesAfterAppend:
+            (table.value?.state.addresses.length ?? 0) + unsigned.instructions.length,
+        };
+      },
+      () =>
+        buildAppendToAlt({
+          connection,
+          authority: parsed.data.authority,
+          lookupTableAddress: parsed.data.lookupTableAddress,
+          additionalAddresses: addressesToAppend,
+        })
+    );
 
     const txBuilder = new TransactionBuilder({ rpcUrl });
     cmdLogger.info('🔄 Building and simulating transaction...');
@@ -133,7 +169,6 @@ export async function appendToLookupTableCommand(
       instructionName: 'router.append_to_lookup_table',
       command,
     });
-    console.log('   ✅ Transaction simulation completed');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof Error && error.stack) {

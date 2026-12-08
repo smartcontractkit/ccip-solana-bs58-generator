@@ -41,7 +41,7 @@
   ],
   "counts": {
     "programs": 6,
-    "instructions": 48
+    "instructions": 65
   },
   "programs": [
     {
@@ -430,6 +430,108 @@
               "arg": "rate",
               "required": true,
               "description": "Outbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--block-depth",
+              "arg": "depth",
+              "required": false,
+              "description": "CCIP 2.0: lowest block depth allowed for faster-than-finality transfers (1-65535; omit for full finality only)"
+            },
+            {
+              "flag": "--allow-safe",
+              "arg": "boolean",
+              "required": false,
+              "description": "CCIP 2.0: also allow transfers using the safe head (true/false)"
+            },
+            {
+              "flag": "--fee-enabled",
+              "arg": "boolean",
+              "required": false,
+              "description": "CCIP 2.0: enable the lane's token transfer fee config (true/false; required when any fee flag is set)"
+            },
+            {
+              "flag": "--dest-gas-overhead",
+              "arg": "gas",
+              "required": false,
+              "description": "CCIP 2.0: gas charged to execute the token transfer on the destination chain"
+            },
+            {
+              "flag": "--dest-bytes-overhead",
+              "arg": "bytes",
+              "required": false,
+              "description": "CCIP 2.0: data availability bytes (at least 32 for an enabled fee config)"
+            },
+            {
+              "flag": "--finality-fee-usd-cents",
+              "arg": "cents",
+              "required": false,
+              "description": "CCIP 2.0: fee for default-finality transfers, multiples of 0.01 USD"
+            },
+            {
+              "flag": "--fast-finality-fee-usd-cents",
+              "arg": "cents",
+              "required": false,
+              "description": "CCIP 2.0: fee for faster-than-finality transfers, multiples of 0.01 USD"
+            },
+            {
+              "flag": "--finality-bps-fee",
+              "arg": "bps",
+              "required": false,
+              "description": "CCIP 2.0: basis points deducted from default-finality transfers (0-10000)"
+            },
+            {
+              "flag": "--fast-finality-bps-fee",
+              "arg": "bps",
+              "required": false,
+              "description": "CCIP 2.0: basis points deducted from faster-than-finality transfers (0-10000)"
+            },
+            {
+              "flag": "--outbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of CCV addresses required for transfers to the remote chain"
+            },
+            {
+              "flag": "--threshold-outbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of extra outbound CCVs required from the threshold amount"
+            },
+            {
+              "flag": "--inbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of CCV addresses required for transfers from the remote chain"
+            },
+            {
+              "flag": "--threshold-inbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of extra inbound CCVs required from the threshold amount"
+            },
+            {
+              "flag": "--ccv-threshold-amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: transfer amount from which the threshold CCVs apply (0 disables them)"
+            },
+            {
+              "flag": "--fee-token-mint",
+              "arg": "mint",
+              "required": false,
+              "description": "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+            },
+            {
+              "flag": "--recipient",
+              "arg": "pubkey",
+              "required": false,
+              "description": "CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)"
+            },
+            {
+              "flag": "--amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)"
             }
           ],
           "preconditions": "Capacity and rate are in the LOCAL token's smallest units: multiply by 10^decimals of the mint on this chain, not the remote one. The chain must already be configured with init-chain-remote-config."
@@ -580,6 +682,316 @@
             }
           ],
           "failure_modes": "Removing an address that is not present reverts AllowlistKeyDidNotExist (6011). Removing the last entry leaves the list enabled and empty, which blocks all senders."
+        },
+        {
+          "instruction": "init-chain-config-v2",
+          "description": "Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account. Also creates the fee vault ATA where the lane's in-token BPS fee accrues. Sections are opt-in per flag group; omitted sections take their defaults (full finality only, no fees, no CCVs).",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/init-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            }
+          ],
+          "preconditions": "The lane must have no ChainConfigV2 yet (use edit-chain-config-v2 to change one). The authority must be the pool owner and pays the rent. Threshold CCV lists require a non-empty base list and a positive --ccv-threshold-amount.",
+          "failure_modes": "A pre-2.0 pool program rejects the instruction; duplicate or zero-address CCVs are rejected; an enabled fee config with dest-bytes-overhead below 32 is rejected."
+        },
+        {
+          "instruction": "edit-chain-config-v2",
+          "description": "Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists. Each section (finality, fees, CCVs) passed by its flags replaces that section in full; sections whose flags are all omitted keep their current on-chain value.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/edit-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            }
+          ],
+          "preconditions": "The lane must already have a ChainConfigV2 (create it with init-chain-config-v2). The authority must be the pool owner and pays for any growth of the account.",
+          "failure_modes": "Same validation as init (CCV duplicates, threshold rules, fee overhead minimums). Kept values are read when the transaction is built, so build close to execution if the config may change meanwhile."
+        },
+        {
+          "instruction": "get-chain-config-v2",
+          "description": "Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists. Read-only; no --authority needed.",
+          "read_only": true,
+          "execute_capable": false,
+          "handler": "src/commands/burnmint/get-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            }
+          ],
+          "failure_modes": "A missing ChainConfigV2 or FTF override is reported as defaults, not an error: full finality only, no fees, no pool CCVs, standard rate limits for FTF."
+        },
+        {
+          "instruction": "init-fast-finality-rate-limit",
+          "description": "Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA. Without an override, FTF transfers consume the standard rate limits.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/init-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            },
+            {
+              "flag": "--inbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable inbound rate limiting (true/false, ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Inbound rate limit capacity in smallest token units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Inbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable outbound rate limiting (true/false, ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Outbound rate limit capacity in smallest token units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Outbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)"
+            }
+          ],
+          "preconditions": "The lane must have no FTF override yet (use set-fast-finality-rate-limit to change one). The authority must be the pool owner and pays the rent. Enabled limits require rate <= capacity.",
+          "failure_modes": "A pre-2.0 pool program rejects the instruction; an already-existing override is rejected."
+        },
+        {
+          "instruction": "set-fast-finality-rate-limit",
+          "description": "Update a lane's existing FTF rate-limit buckets. Callable by the pool owner or the rate-limit admin.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/set-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            },
+            {
+              "flag": "--inbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable inbound rate limiting (true/false, ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Inbound rate limit capacity in smallest token units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Inbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable outbound rate limiting (true/false, ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Outbound rate limit capacity in smallest token units (ONLY for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Outbound rate limit refill rate per second in smallest units (ONLY for set-chain-rate-limit)"
+            }
+          ],
+          "preconditions": "The FTF override must already exist (create it with init-fast-finality-rate-limit).",
+          "failure_modes": "Anyone else is rejected with Unauthorized (6002)."
+        },
+        {
+          "instruction": "delete-fast-finality-rate-limit",
+          "description": "Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority. FTF transfers fall back to the standard rate limits.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/delete-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            }
+          ],
+          "preconditions": "The FTF override must exist. The authority must be the pool owner.",
+          "failure_modes": "Closing a non-existent override is rejected."
+        },
+        {
+          "instruction": "withdraw-fee-tokens",
+          "description": "Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing. Omit --amount to withdraw the whole balance.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/burnmint/withdraw-fee-tokens.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Burnmint token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--fee-token-mint",
+              "arg": "mint",
+              "required": true,
+              "description": "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+            },
+            {
+              "flag": "--recipient",
+              "arg": "pubkey",
+              "required": true,
+              "description": "CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)"
+            },
+            {
+              "flag": "--amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)"
+            }
+          ],
+          "preconditions": "The authority must be the pool owner. The pool's balance in the fee token must be positive and at least the amount.",
+          "failure_modes": "An insufficient balance is rejected; a pre-2.0 pool program lacks the instruction."
         }
       ]
     },
@@ -969,6 +1381,108 @@
               "arg": "rate",
               "required": true,
               "description": "Outbound rate limit refill rate per second (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--block-depth",
+              "arg": "depth",
+              "required": false,
+              "description": "CCIP 2.0: lowest block depth allowed for faster-than-finality transfers (1-65535; omit for full finality only)"
+            },
+            {
+              "flag": "--allow-safe",
+              "arg": "boolean",
+              "required": false,
+              "description": "CCIP 2.0: also allow transfers using the safe head (true/false)"
+            },
+            {
+              "flag": "--fee-enabled",
+              "arg": "boolean",
+              "required": false,
+              "description": "CCIP 2.0: enable the lane's token transfer fee config (true/false; required when any fee flag is set)"
+            },
+            {
+              "flag": "--dest-gas-overhead",
+              "arg": "gas",
+              "required": false,
+              "description": "CCIP 2.0: gas charged to execute the token transfer on the destination chain"
+            },
+            {
+              "flag": "--dest-bytes-overhead",
+              "arg": "bytes",
+              "required": false,
+              "description": "CCIP 2.0: data availability bytes (at least 32 for an enabled fee config)"
+            },
+            {
+              "flag": "--finality-fee-usd-cents",
+              "arg": "cents",
+              "required": false,
+              "description": "CCIP 2.0: fee for default-finality transfers, multiples of 0.01 USD"
+            },
+            {
+              "flag": "--fast-finality-fee-usd-cents",
+              "arg": "cents",
+              "required": false,
+              "description": "CCIP 2.0: fee for faster-than-finality transfers, multiples of 0.01 USD"
+            },
+            {
+              "flag": "--finality-bps-fee",
+              "arg": "bps",
+              "required": false,
+              "description": "CCIP 2.0: basis points deducted from default-finality transfers (0-10000)"
+            },
+            {
+              "flag": "--fast-finality-bps-fee",
+              "arg": "bps",
+              "required": false,
+              "description": "CCIP 2.0: basis points deducted from faster-than-finality transfers (0-10000)"
+            },
+            {
+              "flag": "--outbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of CCV addresses required for transfers to the remote chain"
+            },
+            {
+              "flag": "--threshold-outbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of extra outbound CCVs required from the threshold amount"
+            },
+            {
+              "flag": "--inbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of CCV addresses required for transfers from the remote chain"
+            },
+            {
+              "flag": "--threshold-inbound-ccvs",
+              "arg": "json",
+              "required": false,
+              "description": "CCIP 2.0: JSON array of extra inbound CCVs required from the threshold amount"
+            },
+            {
+              "flag": "--ccv-threshold-amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: transfer amount from which the threshold CCVs apply (0 disables them)"
+            },
+            {
+              "flag": "--fee-token-mint",
+              "arg": "mint",
+              "required": false,
+              "description": "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+            },
+            {
+              "flag": "--fee-recipient",
+              "arg": "pubkey",
+              "required": false,
+              "description": "CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)"
+            },
+            {
+              "flag": "--fee-amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)"
             }
           ],
           "preconditions": "Capacity and rate are in the LOCAL token's smallest units: multiply by 10^decimals of the mint on this chain, not the remote one. The chain must already be configured with init-chain-remote-config."
@@ -1262,6 +1776,316 @@
             }
           ],
           "failure_modes": "When false, BOTH provide-liquidity and withdraw-liquidity fail LiquidityNotAccepted (6020) - it is not a deposit-only gate."
+        },
+        {
+          "instruction": "init-chain-config-v2",
+          "description": "Create a lane's CCIP 2.0 ChainConfigV2: allowed finality policy, token transfer fees, and the pool's required CCV lists, in one account. Also creates the fee vault ATA where the lane's in-token BPS fee accrues. Sections are opt-in per flag group; omitted sections take their defaults (full finality only, no fees, no CCVs).",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/init-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            }
+          ],
+          "preconditions": "The lane must have no ChainConfigV2 yet (use edit-chain-config-v2 to change one). The authority must be the pool owner and pays the rent. Threshold CCV lists require a non-empty base list and a positive --ccv-threshold-amount.",
+          "failure_modes": "A pre-2.0 pool program rejects the instruction; duplicate or zero-address CCVs are rejected; an enabled fee config with dest-bytes-overhead below 32 is rejected."
+        },
+        {
+          "instruction": "edit-chain-config-v2",
+          "description": "Replace a lane's CCIP 2.0 ChainConfigV2, reallocating the PDA to fit the new CCV lists. Each section (finality, fees, CCVs) passed by its flags replaces that section in full; sections whose flags are all omitted keep their current on-chain value.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/edit-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            }
+          ],
+          "preconditions": "The lane must already have a ChainConfigV2 (create it with init-chain-config-v2). The authority must be the pool owner and pays for any growth of the account.",
+          "failure_modes": "Same validation as init (CCV duplicates, threshold rules, fee overhead minimums). Kept values are read when the transaction is built, so build close to execution if the config may change meanwhile."
+        },
+        {
+          "instruction": "get-chain-config-v2",
+          "description": "Read a lane's CCIP 2.0 configuration: allowed finality policy, token transfer fees, CCV lists with threshold amount, and the FTF rate-limit override when one exists. Read-only; no --authority needed.",
+          "read_only": true,
+          "execute_capable": false,
+          "handler": "src/commands/lockrelease/get-chain-config-v2.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            }
+          ],
+          "failure_modes": "A missing ChainConfigV2 or FTF override is reported as defaults, not an error: full finality only, no fees, no pool CCVs, standard rate limits for FTF."
+        },
+        {
+          "instruction": "init-fast-finality-rate-limit",
+          "description": "Create separate rate-limit buckets for faster-than-finality (FTF) transfers on a lane, held in the FTF ChainConfigOverride PDA. Without an override, FTF transfers consume the standard rate limits.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/init-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            },
+            {
+              "flag": "--inbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable inbound rate limiting (true/false) (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Inbound rate limit capacity (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Inbound rate limit refill rate per second (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable outbound rate limiting (true/false) (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Outbound rate limit capacity (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Outbound rate limit refill rate per second (required for set-chain-rate-limit)"
+            }
+          ],
+          "preconditions": "The lane must have no FTF override yet (use set-fast-finality-rate-limit to change one). The authority must be the pool owner and pays the rent. Enabled limits require rate <= capacity.",
+          "failure_modes": "A pre-2.0 pool program rejects the instruction; an already-existing override is rejected."
+        },
+        {
+          "instruction": "set-fast-finality-rate-limit",
+          "description": "Update a lane's existing FTF rate-limit buckets. Callable by the pool owner or the rate-limit admin.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/set-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            },
+            {
+              "flag": "--inbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable inbound rate limiting (true/false) (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Inbound rate limit capacity (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--inbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Inbound rate limit refill rate per second (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-enabled",
+              "arg": "enabled",
+              "required": true,
+              "description": "Enable outbound rate limiting (true/false) (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-capacity",
+              "arg": "capacity",
+              "required": true,
+              "description": "Outbound rate limit capacity (required for set-chain-rate-limit)"
+            },
+            {
+              "flag": "--outbound-rate",
+              "arg": "rate",
+              "required": true,
+              "description": "Outbound rate limit refill rate per second (required for set-chain-rate-limit)"
+            }
+          ],
+          "preconditions": "The FTF override must already exist (create it with init-fast-finality-rate-limit).",
+          "failure_modes": "Anyone else is rejected with Unauthorized (6002)."
+        },
+        {
+          "instruction": "delete-fast-finality-rate-limit",
+          "description": "Close a lane's FTF ChainConfigOverride PDA, refunding its rent to the authority. FTF transfers fall back to the standard rate limits.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/delete-fast-finality-rate-limit.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            },
+            {
+              "flag": "--remote-chain-selector",
+              "arg": "selector",
+              "required": true,
+              "description": "Remote chain selector (required for set-chain-rate-limit, init-chain-remote-config, edit-chain-remote-config, append-remote-pool-addresses, delete-chain-config and get-chain-config)"
+            }
+          ],
+          "preconditions": "The FTF override must exist. The authority must be the pool owner.",
+          "failure_modes": "Closing a non-existent override is rejected."
+        },
+        {
+          "instruction": "withdraw-fee-tokens",
+          "description": "Withdraw fees the pool accrued in one fee token (LINK, wrapped SOL, or the pool's own mint for the in-token BPS fee) from the pool's fee vault to the recipient's ATA, which is created first if missing. Omit --amount to withdraw the whole balance.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": "src/commands/lockrelease/withdraw-fee-tokens.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": true,
+              "description": "Lockrelease token pool program ID (required for all instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for all instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority address (required for all instructions)"
+            },
+            {
+              "flag": "--fee-token-mint",
+              "arg": "mint",
+              "required": true,
+              "description": "CCIP 2.0: mint of the fee token to withdraw (LINK, wrapped SOL, or the pool's own mint)"
+            },
+            {
+              "flag": "--fee-recipient",
+              "arg": "pubkey",
+              "required": true,
+              "description": "CCIP 2.0: wallet or vault whose ATA receives the withdrawn fees (withdraw-fee-tokens)"
+            },
+            {
+              "flag": "--fee-amount",
+              "arg": "amount",
+              "required": false,
+              "description": "CCIP 2.0: amount to withdraw in fee-token base units (omit for the whole balance; withdraw-fee-tokens)"
+            }
+          ],
+          "preconditions": "The authority must be the pool owner. The pool's balance in the fee token must be positive and at least the amount.",
+          "failure_modes": "An insufficient balance is rejected; a pre-2.0 pool program lacks the instruction."
         }
       ]
     },
@@ -1334,6 +2158,12 @@
               "arg": "pubkey",
               "required": true,
               "description": "Token Admin Registry administrator to propose/override (required for owner-propose-administrator, owner-override-pending-administrator)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ],
           "preconditions": "Must be signed by the token's current mint authority, so run it BEFORE handing the mint authority to an SPL multisig."
@@ -1368,6 +2198,12 @@
               "arg": "pubkey",
               "required": true,
               "description": "Token Admin Registry administrator to propose/override (required for owner-propose-administrator, owner-override-pending-administrator)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ],
           "failure_modes": "Once an administrator has accepted the role the entry is owned and this fails InvalidTokenAdminRegistryProposedAdmin (7022); recover instead with transfer-admin-role followed by accept-admin-role."
@@ -1396,6 +2232,12 @@
               "arg": "authority",
               "required": true,
               "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ],
           "failure_modes": "Anyone other than the nominee is rejected with Unauthorized (7000)."
@@ -1430,6 +2272,12 @@
               "arg": "pubkey",
               "required": true,
               "description": "New admin (required for transfer-admin-role)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ]
         },
@@ -1469,9 +2317,118 @@
               "arg": "json",
               "required": true,
               "description": "JSON array of ALT indexes that must be writable, e.g. '[3,4,7]' (required for set-pool). The program converts them to a bitmap on chain"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ],
           "preconditions": "The lookup table must already contain the canonical account set. Writable indexes are normally [3, 4, 7] (pool state, pool token account, mint)."
+        },
+        {
+          "instruction": "set-pool-interface-implementation",
+          "description": "Record in the token's TokenAdminRegistry which pool interface its pool implements: 1 (CCIP 1.6-compatible) or 2 (CCIP 2.0). Declaring 2 is the explicit step that opts a pool into CCIP 2.0 lanes. The account resolution defaults to the only value the Router accepts for the interface version (NoResolution for 1, WithoutExtendedLookupTable for 2).",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": null,
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": false,
+              "description": "Router program ID (required for most instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for registry instructions, optional for append-to-lookup-table)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--interface-version",
+              "arg": "version",
+              "required": true,
+              "description": "CCIP 2.0: pool interface the token's pool implements — 1 (CCIP 1.6-compatible) or 2 (CCIP 2.0) (required for set-pool-interface-implementation)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
+            }
+          ],
+          "preconditions": "The authority must be the token administrator. The registry must be at the Router's latest layout — run upgrade-token-admin-registry first when it predates the 2.0 layout.",
+          "failure_modes": "A v2 pool with any resolution other than WithoutExtendedLookupTable is rejected by routers from 2.0.2 on."
+        },
+        {
+          "instruction": "upgrade-token-admin-registry",
+          "description": "Migrate a token's TokenAdminRegistry account to the Router's latest layout, keeping its administrator, pool, and account resolution. Permissionless: the authority only pays for the account's growth.",
+          "read_only": false,
+          "execute_capable": true,
+          "handler": null,
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": false,
+              "description": "Router program ID (required for most instructions)"
+            },
+            {
+              "flag": "--mint",
+              "arg": "mint",
+              "required": true,
+              "description": "Token mint address (required for registry instructions, optional for append-to-lookup-table)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
+            }
+          ],
+          "failure_modes": "A registry already at the latest layout is rejected."
+        },
+        {
+          "instruction": "get-token-admin-registry",
+          "description": "Read a token's TokenAdminRegistry: administrator, pending administrator, pool lookup table and writable indexes, and the CCIP 2.0 fields (pool interface version, account resolution). Read-only; no --authority needed.",
+          "read_only": true,
+          "execute_capable": false,
+          "handler": "src/commands/router/get-token-admin-registry.ts",
+          "flags": [
+            {
+              "flag": "--program-id",
+              "arg": "programId",
+              "required": false,
+              "description": "Router program ID (required for most instructions)"
+            },
+            {
+              "flag": "--authority",
+              "arg": "authority",
+              "required": true,
+              "description": "Authority public key (required for all instructions)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
+            }
+          ],
+          "failure_modes": "A token with no registry is reported as not registered, not an error."
         },
         {
           "instruction": "create-lookup-table",
@@ -1515,6 +2472,12 @@
               "arg": "json",
               "required": false,
               "description": "JSON array of Base58 pubkeys to append (optional for create-lookup-table and append-to-lookup-table)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ]
         },
@@ -1566,6 +2529,12 @@
               "arg": "pubkey",
               "required": true,
               "description": "Existing ALT address (required for append-to-lookup-table)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ]
         },
@@ -1599,6 +2568,12 @@
               "arg": "pubkey",
               "required": true,
               "description": "Pool program ID (required for create-lookup-table, optional for append-to-lookup-table)"
+            },
+            {
+              "flag": "--account-resolution",
+              "arg": "type",
+              "required": false,
+              "description": "CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version)"
             }
           ],
           "when_to_use": "Verify a deployment, or hand one over. One command covers the roles that are easy to forget: who can still extend the lookup table the router reads on every send, whether the pool token account carries a delegate, and whether the mint has Token-2022 extensions that change what a transfer does. It does not report the pool program's upgrade authority."

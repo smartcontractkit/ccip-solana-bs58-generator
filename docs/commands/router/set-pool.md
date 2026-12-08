@@ -28,6 +28,7 @@ cct-solana-tx r --instruction set-pool --env devnet [flags]
 | `--authority` | authority | yes | Authority public key (required for all instructions) |
 | `--pool-lookup-table` | pubkey | yes | Pool Address Lookup Table (required for set-pool) |
 | `--writable-indexes` | json | yes | JSON array of ALT indexes that must be writable, e.g. '[3,4,7]' (required for set-pool). The program converts them to a bitmap on chain |
+| `--account-resolution` | type | optional | CCIP 2.0: how the Router resolves the pool's accounts — NoResolution, Standard, or WithoutExtendedLookupTable (optional; defaults to the only value the Router accepts for the interface version) |
 
 ## Source
 

@@ -209,6 +209,97 @@ export interface SetCanAcceptLiquidityOptions {
   allow: string;
 }
 
+// ── CCIP 2.0 token pool options ──────────────────────────────────────────────
+
+/**
+ * Options for init/edit-chain-config-v2 commands. Each section (finality, fees, CCVs) is
+ * opt-in: its flags must be present for it to be written; omitted sections keep their current
+ * on-chain value on edit and default on init.
+ */
+export interface ChainConfigV2Options {
+  programId: string;
+  mint: string;
+  authority: string;
+  remoteChainSelector: string;
+  blockDepth?: string;
+  allowSafe?: string;
+  feeEnabled?: string;
+  destGasOverhead?: string;
+  destBytesOverhead?: string;
+  finalityFeeUsdCents?: string;
+  fastFinalityFeeUsdCents?: string;
+  finalityBpsFee?: string;
+  fastFinalityBpsFee?: string;
+  outboundCcvs?: string;
+  thresholdOutboundCcvs?: string;
+  inboundCcvs?: string;
+  thresholdInboundCcvs?: string;
+  ccvThresholdAmount?: string;
+}
+
+/** Options for the get-chain-config-v2 read command. */
+export interface GetChainConfigV2Options {
+  programId: string;
+  mint: string;
+  remoteChainSelector: string;
+}
+
+/** Options for init/set-fast-finality-rate-limit commands (the FTF override buckets). */
+export interface FastFinalityRateLimitOptions {
+  programId: string;
+  mint: string;
+  authority: string;
+  remoteChainSelector: string;
+  inboundEnabled: string;
+  inboundCapacity: string;
+  inboundRate: string;
+  outboundEnabled: string;
+  outboundCapacity: string;
+  outboundRate: string;
+}
+
+/** Options for delete-fast-finality-rate-limit commands. */
+export interface DeleteFastFinalityRateLimitOptions {
+  programId: string;
+  mint: string;
+  authority: string;
+  remoteChainSelector: string;
+}
+
+/** Options for withdraw-fee-tokens commands. */
+export interface WithdrawFeeTokensOptions {
+  programId: string;
+  mint: string;
+  authority: string;
+  feeTokenMint: string;
+  recipient: string;
+  amount?: string;
+}
+
+// ── Router 2.0 options ───────────────────────────────────────────────────────
+
+/** Options for the router set-pool-interface-implementation command. */
+export interface SetPoolInterfaceImplementationOptions {
+  programId: string;
+  mint: string;
+  authority: string;
+  interfaceVersion: string;
+  accountResolution?: string;
+}
+
+/** Options for the router upgrade-token-admin-registry command. */
+export interface UpgradeTokenAdminRegistryOptions {
+  programId: string;
+  mint: string;
+  authority: string;
+}
+
+/** Options for the router get-token-admin-registry read command. */
+export interface GetTokenAdminRegistryOptions {
+  programId: string;
+  mint: string;
+}
+
 /**
  * Standard options for SPL Token approve commands
  */

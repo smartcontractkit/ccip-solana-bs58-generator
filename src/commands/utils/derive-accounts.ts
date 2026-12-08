@@ -1,12 +1,13 @@
 import { PublicKey, Connection } from '@solana/web3.js';
 import { createConnection } from './../../utils/connection.js';
-import { getAssociatedTokenAddressSync } from '@solana/spl-token';
+import { getAssociatedTokenAddressSync, NATIVE_MINT } from '@solana/spl-token';
 import { logger, createChildLogger } from '../../utils/logger.js';
 import { emitJson, stateEnvelope, toJsonSafe } from '../../utils/json-output.js';
 import { validateArgs } from '../../utils/validation.js';
 import { AccountDerivation as BurnmintDerivation } from '../../programs/burnmint-token-pool/accounts.js';
 import { AccountDerivation as LockreleaseDerivation } from '../../programs/lockrelease-token-pool/accounts.js';
 import { AccountDerivation as RouterDerivation } from '../../programs/router/accounts.js';
+import { deriveFeeVaultPda } from '../../programs/shared/chain-config-v2.js';
 import { detectTokenProgramId } from '../../utils/token.js';
 import {
   BURNMINT_TOKEN_POOL,
@@ -191,6 +192,8 @@ async function deriveBurnmintAccounts(
     description: "Pool's token account (owned by Pool Signer PDA)",
   });
 
+  await deriveFeeVaultAccounts(accounts, programId, mint, tokenProgramId, connection);
+
   // Chain Config PDA (if chain selector provided)
   if (remoteChainSelector) {
     const [chainConfigPda, chainBump] = BurnmintDerivation.deriveChainConfigPda(
@@ -259,6 +262,8 @@ async function deriveLockreleaseAccounts(
     description: "Pool's token account (holds liquidity, owned by Pool Signer PDA)",
   });
 
+  await deriveFeeVaultAccounts(accounts, programId, mint, tokenProgramId, connection);
+
   // Chain Config PDA (if chain selector provided)
   if (remoteChainSelector) {
     const [chainConfigPda, chainBump] = LockreleaseDerivation.deriveChainConfigPda(
@@ -274,6 +279,50 @@ async function deriveLockreleaseAccounts(
       description: `Chain configuration for selector ${remoteChainSelector}`,
     });
   }
+}
+
+/**
+ * Derives a pool's fee-vault PDA (["fee_vault", mint] under the pool program) and the vault ATAs
+ * fees are paid into: the ATA for the pool's own mint (in-token BPS fees, created by
+ * init_chain_config_v2) and the ATA for wSOL (USD-cents receipt fees ccip_send_v2 pays in when
+ * the sender bills in native SOL). The wSOL ATA is NOT created by any pool instruction: it must
+ * be created out-of-band (e.g. `spl-token create-account --owner <fee_vault PDA> <WSOL mint>`)
+ * before the first transfer that charges a non-zero receipt fee, or ccip_send_v2 fails with
+ * InvalidAccountData.
+ */
+async function deriveFeeVaultAccounts(
+  accounts: DerivedAccount[],
+  programId: PublicKey,
+  mint: PublicKey,
+  tokenProgramId: PublicKey,
+  connection: Connection
+): Promise<void> {
+  const [feeVaultPda, feeVaultBump] = deriveFeeVaultPda(programId, mint);
+  accounts.push({
+    name: 'Fee Vault PDA',
+    address: feeVaultPda.toString(),
+    seeds: '["fee_vault", mint]',
+    bump: feeVaultBump,
+    description: 'Owner of the fee vault ATAs; only the pool program signs for it',
+  });
+
+  const vaultAta = getAssociatedTokenAddressSync(mint, feeVaultPda, true, tokenProgramId);
+  accounts.push({
+    name: 'Fee Vault ATA (pool mint)',
+    address: vaultAta.toString(),
+    seeds: '[mint, fee_vault_pda, token_program]',
+    description: 'In-token BPS fees accrue here (created by init-chain-config-v2)',
+  });
+
+  const wsolProgramId = await detectTokenProgramId(connection, NATIVE_MINT);
+  const wsolVaultAta = getAssociatedTokenAddressSync(NATIVE_MINT, feeVaultPda, true, wsolProgramId);
+  accounts.push({
+    name: 'Fee Vault ATA (wSOL)',
+    address: wsolVaultAta.toString(),
+    seeds: '[wSOL_mint, fee_vault_pda, token_program]',
+    description:
+      'USD-cents receipt fees paid in native SOL land here; create it before enabling them',
+  });
 }
 
 async function deriveRouterAccounts(
